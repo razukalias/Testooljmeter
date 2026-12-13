@@ -1,0 +1,7 @@
+test/fixture/
+History/
+Logs/
+Results/
+ts-last-selection.properties
+*.jtl
+jmeter.log

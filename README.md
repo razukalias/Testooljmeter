@@ -1,0 +1,88 @@
+# JMeter runner for the TsTesttool workbooks
+
+Runs the same instance workbooks, templates and `appsettings.json` as TsTesttool-cluad, but inside Apache JMeter, with **Groovy instead of C#**.
+One thread, strictly sequential: testcases in workbook order, rows in sheet order, steps in sheet order.
+
+All logic is one script, `TsRunner.groovy`. `TsRunner.jmx` only calls it three times (init, step, report), so every workbook step shows up in
+JMeter as its own sample, with its own name, status code and time (View Results Tree, Aggregate Report, `.jtl`, HTML dashboard).
+
+## Install
+
+1. **JMeter 5.6.x and Java 11 or newer.** (JMeter itself runs on Java 8, but the runner uses the JDK's HTTP client.)
+2. **Add Apache POI to JMeter's `lib` folder** (it reads and writes the Excel files):
+   `.\setup-libs.ps1 -JMeterHome C:\apache-jmeter-5.6.3` and restart JMeter. The script skips jars that are already there.
+   Manual alternative: put these from Maven Central into `lib`: `poi`, `poi-ooxml`, `poi-ooxml-lite` (5.2.5), `xmlbeans` (5.2.0),
+   `commons-compress` (1.26.0), `SparseBitSet` (1.3), `curvesapi` (1.08).
+3. Keep `TsRunner.jmx` and `TsRunner.groovy` together in one folder.
+
+## Run in the GUI
+
+Open `TsRunner.jmx`, press Start. A window opens:
+
+- **Folder**: the TsTesttool folder (the one with `appsettings.json` and `Instances\`). It is found automatically when it is next to, or above, the
+  folder of this plan; otherwise Browse.
+- **Environment**: the names under `Environments` in `appsettings.json` (`u`, `t`, `pt` if there are none). One per run.
+- **Instance**: every folder in `Instances\` that has a workbook.
+- **Testcases** and **Rows**: everything in the workbook; untick what you do not want. A row is only used when its testcase is ticked.
+- **Validate** checks the workbook, templates and response rows. **Run** validates first and does not start a broken run. **Cancel** stops the test.
+
+The last choice is remembered in `ts-last-selection.properties` next to the plan.
+
+## Run without a window (command line, pipelines)
+
+```
+jmeter -n -t TsRunner.jmx -l results.jtl -Jts.root=C:\TsTesttool-cluad -Jts.instance=Demo -Jts.env=t -Jts.testcases=1,3-5 -Jts.rows=*
+```
+
+| Property | Meaning |
+|---|---|
+| `ts.root` | TsTesttool folder (optional if it is found automatically) |
+| `ts.instance` | instance name (optional when there is only one) |
+| `ts.env` | environment name, required |
+| `ts.testcases` | `*` (default), `2`, or `1,3-5` |
+| `ts.rows` | `*` (default) or data ids, e.g. `a,b` (applied to every selected testcase) |
+| `ts.gui` | `false` forces the properties even when JMeter has a screen |
+| `ts.insecure` | `true` accepts any HTTPS certificate (test environments) |
+
+## Where the results are
+
+In the instance folder: `History\` (one `.xlsx` per row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.
+Each history file's path is written to the JMeter log as it is created, and all of them are listed in the `TsRunner report` sample at the end.
+
+## What the runner does
+
+- **Steps**: HTTP, GraphQL, File, Script (Groovy). SQL, CaseQL, Browser, ActionManual and the like fail with a clear message (and a warning at validation).
+- **HTTP**: `targeturl` (a path starting with `/` gets the environment's `BaseUrl`), `verb`, `contenttype`, the template as the body, `wait` (ms) before the step.
+  `stepconfig` JSON: `headers` (object), `timeout` (seconds, default 60). A timeout fails the step and the run goes on with the next one.
+- **GraphQL**: the template is the query; the body becomes `{"query": ..., "variables": ..., "operationName": ...}` from `stepconfig` (`variables`, `operationName`).
+- **File** (`stepconfig`): `action` = write, append, read, exists, delete, mkdir, copy, move; `path`, `target`. Paths are relative to the instance folder.
+- **Script**: Groovy from `stepconfig` `inline` or the template. `_column_` and `TS.Text("column")` read a request column; `vars`, `responses`, `env` are available.
+  A C#-style `Runtime.Text("x")` is rewritten. Code that is still C# fails with "not valid Groovy".
+- **Placeholders** in templates, URLs, header values and expected values: `_column_` (request columns, `env`, the environment's other settings),
+  `<From_response_Step.path_r>` (earlier response of this row), `<From_request_column_4>` (request sheet, row 4), `<runscript(groovy)>`.
+- **Response sheet**: a column named `{verb}Step.path` is checked after `Step` runs. Paths: `statusCode`, `body`, `output`, `elapsedMs`, `headers.Name`, or a JSON path
+  such as `items[0].name`. Verbs: `eq` (default), `ne`, `contains`, `notcontains`, `startswith`, `endswith`, `regex`, `notregex`, `lt`, `le`, `gt`, `ge`, `empty`,
+  `notempty`, `exists`, `notexists`. A cell can carry its own verb (`{contains}Welcome`) and a known-bug tag: `value <bug: t; reason>` (environments `t`, or `*`)
+  turns a failed check into a *known bug*, which counts as a pass.
+- `stoponfailure` (config column or `stepconfig`) ends the row after a failed step. `enabled` = False skips a step.
+
+## Assumptions to confirm against your real workbooks
+
+I could not read the C# source when this was written. The sheet and column names come from the editor and history code of TsTesttool-cluad as it appeared
+in the earlier chat. These are the points that were not confirmed; each is a small, isolated change in `TsRunner.groovy`:
+
+1. `extractvariable` (response sheet) is read as lines `name=Step.path`. The real format may differ.
+2. The suffix of `<From_..._x>` is read as: digits = absolute row of the request sheet, a single letter = this row.
+3. A step answering HTTP 400 or above fails unless the response sheet has a `statusCode` check for it. `eq` compares text exactly (numbers numerically).
+4. File step actions and their `stepconfig` keys, and the `stepconfig` keys for headers and timeout, follow the names above.
+5. The history workbook has the same sheet names and the same columns as the app's Config, Request and ResolvedValues sheets as far as they were visible; the Response sheet and
+   the added Assertions sheet are this runner's own layout.
+6. Not supported: iterations, stages (Setup/Test/Teardown scheduling), multipart bodies, parallel rows, the C# scripts themselves.
+7. Every row gets its own cookie jar and connection (rows are independent).
+
+If a workbook does not match, press **Validate** first: it reports what it cannot read.
+
+## Tests
+
+`test/run-tests.sh` (Linux, WSL or Git Bash; see the file for the environment variables) builds a sample instance and a local mock server, then
+runs the script step by step, drives the selection window, and runs `TsRunner.jmx` in non-GUI JMeter. At the time of writing all of it passed on JMeter 5.6.3 (Groovy 3.0.20), Java 21.
