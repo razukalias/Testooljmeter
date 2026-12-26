@@ -1,0 +1,1 @@
+query { country(code: "_code_") { name } }

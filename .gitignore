@@ -5,3 +5,5 @@ Results/
 ts-last-selection.properties
 *.jtl
 jmeter.log
+example/Instances/*/Files/
+mockserver/tsmock

@@ -13,14 +13,15 @@ JMeter as its own sample, with its own name, status code and time (View Results 
    `.\setup-libs.ps1 -JMeterHome C:\apache-jmeter-5.6.3` and restart JMeter. The script skips jars that are already there.
    Manual alternative: put these from Maven Central into `lib`: `poi`, `poi-ooxml`, `poi-ooxml-lite` (5.2.5), `xmlbeans` (5.2.0),
    `commons-compress` (1.26.0), `SparseBitSet` (1.3), `curvesapi` (1.08).
-3. Keep `TsRunner.jmx` and `TsRunner.groovy` together in one folder.
+3. Keep `TsRunner.jmx` and `TsRunner.groovy` together in one folder. The plan loads the script from **its own folder**, so JMeter can be
+   started from anywhere and nothing has to be copied into JMeter's `bin`. (To use another script file: `-Jts.script=<full path>`.)
 
 ## Run in the GUI
 
 Open `TsRunner.jmx`, press Start. A window opens:
 
 - **Folder**: the TsTesttool folder (the one with `appsettings.json` and `Instances\`). It is found automatically when it is next to, or above, the
-  folder of this plan; otherwise Browse.
+  folder of this plan (or is the `example` folder of this repo); otherwise Browse.
 - **Environment**: the names under `Environments` in `appsettings.json` (`u`, `t`, `pt` if there are none). One per run.
 - **Instance**: every folder in `Instances\` that has a workbook.
 - **Testcases** and **Rows**: everything in the workbook; untick what you do not want. A row is only used when its testcase is ticked.
@@ -31,7 +32,7 @@ The last choice is remembered in `ts-last-selection.properties` next to the plan
 ## Run without a window (command line, pipelines)
 
 ```
-jmeter -n -t TsRunner.jmx -l results.jtl -Jts.root=C:\TsTesttool-cluad -Jts.instance=Demo -Jts.env=t -Jts.testcases=1,3-5 -Jts.rows=*
+jmeter -n -t TsRunner.jmx -l results.jtl -Jts.root=C:\TsTesttool-cluad -Jts.instance=MyInstance -Jts.env=t -Jts.testcases=1,3-5 -Jts.rows=*
 ```
 
 | Property | Meaning |
@@ -43,6 +44,30 @@ jmeter -n -t TsRunner.jmx -l results.jtl -Jts.root=C:\TsTesttool-cluad -Jts.inst
 | `ts.rows` | `*` (default) or data ids, e.g. `a,b` (applied to every selected testcase) |
 | `ts.gui` | `false` forces the properties even when JMeter has a screen |
 | `ts.insecure` | `true` accepts any HTTPS certificate (test environments) |
+
+## Try it without your own data: the example and the mock server
+
+`example\` is a ready TsTesttool folder with one instance, **HttpVerbs**, and `mockserver\TsMockServer.exe` is a small local server for it.
+
+1. Start `mockserver\TsMockServer.exe` (double-click; a window shows every request; close it to stop). It listens on `http://127.0.0.1:8099`.
+   Another port: `TsMockServer.exe 9000` (then change `BaseUrl` in `example\appsettings.json`).
+2. Open `TsRunner.jmx` in JMeter and press Start. The window already points at `example\`. Pick instance **HttpVerbs**, any environment, **Run**.
+   Or: `jmeter -n -t TsRunner.jmx -l results.jtl -Jts.instance=HttpVerbs -Jts.env=t`
+
+The workbook has 6 testcases (36 samples in total, all expected to pass):
+
+| Testcase | Verbs and features |
+|---|---|
+| 1 CRUD flow (2 rows) | POST create, GET, PUT, PATCH, DELETE, then GET gives 404. The new id is carried on with `<From_response_Create.id_r>` |
+| 2 Read variants | GET with a query string, HEAD, OPTIONS, a custom request header |
+| 3 Login and token | POST login, then GET with `Bearer <From_response_Login.token_r>`; without the token it must answer 401 |
+| 4 Status and body types | status codes 404, 418, 503 as expected results, a form body, a 300 ms delay |
+| 5 GraphQL (2 rows) | the template becomes the GraphQL body |
+| 6 File and script (2 rows) | File write and read, a Groovy step |
+
+The mock server's routes are listed at the top of `mockserver\main.go`. `POST /api/reset` puts its items back.
+Rebuild the exe with Go: `cd mockserver && set GOOS=windows && go build -ldflags="-s -w" -o TsMockServer.exe .`
+Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyxl`).
 
 ## Where the results are
 

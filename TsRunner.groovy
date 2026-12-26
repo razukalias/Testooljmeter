@@ -157,7 +157,7 @@ File findRoot(String hint) {
     List<File> candidates = []
     if (hint) candidates << new File(hint)
     File d = baseDir()
-    for (int i = 0; i < 5 && d != null; i++, d = d.parentFile) { candidates << d; candidates << new File(d, 'TsTesttool-cluad') }
+    for (int i = 0; i < 5 && d != null; i++, d = d.parentFile) { candidates << d; candidates << new File(d, 'TsTesttool-cluad'); candidates << new File(d, 'example') }
     return candidates.find { it.isDirectory() && new File(it, 'Instances').isDirectory() }
 }
 

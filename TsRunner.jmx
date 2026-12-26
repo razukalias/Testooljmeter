@@ -31,7 +31,7 @@ One thread, strictly sequential.</stringProp>
         <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="TsRunner init" enabled="true">
           <stringProp name="scriptLanguage">groovy</stringProp>
           <stringProp name="parameters">init</stringProp>
-          <stringProp name="filename">${__P(ts.script,TsRunner.groovy)}</stringProp>
+          <stringProp name="filename">${__P(ts.script,${__groovy(org.apache.jmeter.services.FileServer.getFileServer().getBaseDir())}/TsRunner.groovy)}</stringProp>
           <stringProp name="cacheKey">true</stringProp>
           <stringProp name="script"></stringProp>
         </JSR223Sampler>
@@ -58,7 +58,7 @@ One thread, strictly sequential.</stringProp>
           <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="TsRunner step" enabled="true">
             <stringProp name="scriptLanguage">groovy</stringProp>
             <stringProp name="parameters">step</stringProp>
-            <stringProp name="filename">${__P(ts.script,TsRunner.groovy)}</stringProp>
+            <stringProp name="filename">${__P(ts.script,${__groovy(org.apache.jmeter.services.FileServer.getFileServer().getBaseDir())}/TsRunner.groovy)}</stringProp>
             <stringProp name="cacheKey">true</stringProp>
             <stringProp name="script"></stringProp>
           </JSR223Sampler>
@@ -82,7 +82,7 @@ One thread, strictly sequential.</stringProp>
         <JSR223Sampler guiclass="TestBeanGUI" testclass="JSR223Sampler" testname="TsRunner report" enabled="true">
           <stringProp name="scriptLanguage">groovy</stringProp>
           <stringProp name="parameters">report</stringProp>
-          <stringProp name="filename">${__P(ts.script,TsRunner.groovy)}</stringProp>
+          <stringProp name="filename">${__P(ts.script,${__groovy(org.apache.jmeter.services.FileServer.getFileServer().getBaseDir())}/TsRunner.groovy)}</stringProp>
           <stringProp name="cacheKey">true</stringProp>
           <stringProp name="script"></stringProp>
         </JSR223Sampler>
