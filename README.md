@@ -13,7 +13,9 @@ JMeter as its own sample, with its own name, status code and time (View Results 
    `.\setup-libs.ps1 -JMeterHome C:\apache-jmeter-5.6.3` and restart JMeter. The script skips jars that are already there.
    Manual alternative: put these from Maven Central into `lib`: `poi`, `poi-ooxml`, `poi-ooxml-lite` (5.2.5), `xmlbeans` (5.2.0),
    `commons-compress` (1.26.0), `SparseBitSet` (1.3), `curvesapi` (1.08).
-3. Keep `TsRunner.jmx` and `TsRunner.groovy` together in one folder. The plan loads the script from **its own folder**, so JMeter can be
+3. **If the Java on the machine is too new (22 or later) or you cannot change it:** unzip any JDK 8 to 21 into a folder (a portable `.zip`, nothing is installed), set
+   `JAVA_HOME` at the top of `start-jmeter.cmd` and start JMeter with that file. It only affects the window it starts.
+4. Keep `TsRunner.jmx` and `TsRunner.groovy` together in one folder. The plan loads the script from **its own folder**, so JMeter can be
    started from anywhere and nothing has to be copied into JMeter's `bin`. (To use another script file: `-Jts.script=<full path>`.)
 
 ## Run in the GUI
