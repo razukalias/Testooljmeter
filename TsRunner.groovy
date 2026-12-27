@@ -9,7 +9,7 @@
  *   report (tearDown thread group) summary, and where the history files are
  *
  * One thread, strictly sequential: testcases in workbook order, rows in sheet order, steps in sheet order.
- * HTTP and GraphQL steps are sent from here with the JDK's HttpClient (no JMeter HTTP sampler involved),
+ * HTTP and GraphQL steps are sent from here with the Apache HttpClient that ships with JMeter (no JMeter HTTP sampler involved; works on Java 8 and newer),
  * File steps and Script steps (Groovy instead of C#) run here too. No SQL.
  *
  * SCRIPT STEPS are Groovy (inline in stepconfig {"inline": "..."} or the template file). Available: vars (Map of the row's variables),
@@ -34,14 +34,8 @@ import java.awt.FlowLayout
 import java.awt.Frame
 import java.awt.GridLayout
 import java.awt.event.ActionListener
-import java.net.CookieManager
-import java.net.URI
-import java.net.http.HttpClient
-import java.net.http.HttpRequest
-import java.net.http.HttpResponse
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
-import java.time.Duration
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import java.util.regex.Matcher
@@ -895,14 +889,35 @@ void runChecks(Map st, Map task, Map step, Map r) {
 }
 
 // ================================================================ step executors
-HttpClient clientFor(Map st, Map task) {
+def clientFor(Map st, Map task) {
     if (task.run.client == null) {
-        HttpClient.Builder b = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).followRedirects(HttpClient.Redirect.NORMAL)
-            .connectTimeout(Duration.ofSeconds(30)).cookieHandler(new CookieManager())
-        if (st.insecure) b.sslContext(trustAllContext())
+        // Apache HttpClient 4.x is part of JMeter (lib/httpclient-4.5.x.jar), so this also runs on Java 8. One client (with its own cookie jar) per row.
+        def b = org.apache.http.impl.client.HttpClients.custom()
+            .setDefaultCookieStore(new org.apache.http.impl.client.BasicCookieStore())
+            .setRedirectStrategy(org.apache.http.impl.client.LaxRedirectStrategy.INSTANCE)
+            .setDefaultRequestConfig(org.apache.http.client.config.RequestConfig.custom().setCookieSpec(org.apache.http.client.config.CookieSpecs.STANDARD).build())
+            .disableAutomaticRetries()
+        if (st.insecure) b.setSSLContext(trustAllContext()).setSSLHostnameVerifier(org.apache.http.conn.ssl.NoopHostnameVerifier.INSTANCE)
         task.run.client = b.build()
     }
     return task.run.client
+}
+
+// the request object for any verb (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, or something else)
+def newRequest(String verb, String url, boolean hasBody) {
+    switch (verb) {
+        case 'GET': if (!hasBody) return new org.apache.http.client.methods.HttpGet(url); break
+        case 'HEAD': if (!hasBody) return new org.apache.http.client.methods.HttpHead(url); break
+        case 'OPTIONS': if (!hasBody) return new org.apache.http.client.methods.HttpOptions(url); break
+        case 'DELETE': if (!hasBody) return new org.apache.http.client.methods.HttpDelete(url); break
+        case 'POST': return new org.apache.http.client.methods.HttpPost(url)
+        case 'PUT': return new org.apache.http.client.methods.HttpPut(url)
+        case 'PATCH': return new org.apache.http.client.methods.HttpPatch(url)
+    }
+    URI uri = URI.create(url)
+    String m = verb
+    if (hasBody) return new org.apache.http.client.methods.HttpEntityEnclosingRequestBase() { { setURI(uri) }; String getMethod() { return m } }
+    return new org.apache.http.client.methods.HttpRequestBase() { { setURI(uri) }; String getMethod() { return m } }
 }
 
 javax.net.ssl.SSLContext trustAllContext() {
@@ -945,29 +960,44 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
     if (ctype && body && !headers.containsKey('content-type')) headers['Content-Type'] = ctype
     long timeoutMs = (((step.timeout ?: DEFAULT_TIMEOUT_SECONDS).toString().toBigDecimal()) * 1000).longValue()
 
-    HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofMillis(timeoutMs))
+    def rb = newRequest(verb, url, body as boolean)
     headers.each { k, v ->
-        try { rb.header(k, v) } catch (IllegalArgumentException e) { note(st, 'WARN', "Header '${k}' is not allowed by the JDK HTTP client and was left out.") }
+        if (k.equalsIgnoreCase('content-length') || k.equalsIgnoreCase('transfer-encoding')) note(st, 'WARN', "Header '${k}' is set by the HTTP client itself and was left out.")
+        else rb.setHeader(k, v)
     }
-    rb.method(verb, body ? HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8) : HttpRequest.BodyPublishers.noBody())
+    if (body) rb.setEntity(new org.apache.http.entity.StringEntity(body, StandardCharsets.UTF_8))
+    rb.setConfig(org.apache.http.client.config.RequestConfig.custom().setConnectTimeout(30000).setConnectionRequestTimeout(30000)
+        .setSocketTimeout((int) Math.min(timeoutMs, Integer.MAX_VALUE)).setCookieSpec(org.apache.http.client.config.CookieSpecs.STANDARD).build())
     r.url = url; r.verb = verb
     r.request = "${verb} ${url}\n" + headers.collect { k, v -> k + ': ' + (isSecretKey(k) ? '***' : v) }.join('\n') + (body ? "\n\n${body}" : '')
     Map resp = [status: null, body: '', headers: [:], elapsed: 0L, output: null]
     task.run.responses[step.name] = resp
     long t0 = System.currentTimeMillis()
     r.startMs = t0
+    // overall limit: the read timeout alone would let a slowly trickling answer run on, so the request is also aborted after the timeout
+    def timedOut = new java.util.concurrent.atomic.AtomicBoolean(false)
+    def timer = new java.util.Timer(true)
+    timer.schedule({ timedOut.set(true); rb.abort() } as TimerTask, timeoutMs)
     try {
-        HttpResponse<byte[]> hr = clientFor(st, task).send(rb.build(), HttpResponse.BodyHandlers.ofByteArray())
+        def hr = clientFor(st, task).execute(rb)
+        try {
+            resp.status = hr.statusLine.statusCode
+            byte[] data = hr.entity != null ? org.apache.http.util.EntityUtils.toByteArray(hr.entity) : new byte[0]
+            resp.body = new String(data, StandardCharsets.UTF_8)
+            hr.allHeaders.each { h -> String hn = h.name.toLowerCase(); if (!resp.headers.containsKey(hn)) resp.headers[hn] = h.value ?: '' }
+        } finally {
+            try { hr.close() } catch (Throwable ignore) { }
+        }
         resp.elapsed = System.currentTimeMillis() - t0
-        resp.status = hr.statusCode()
-        resp.body = new String(hr.body(), StandardCharsets.UTF_8)
-        hr.headers().map().each { k, v -> resp.headers[k.toLowerCase()] = v ? v[0] : '' }
         r.status = resp.status
         r.response = resp.body
-    } catch (java.net.http.HttpTimeoutException e) {
+    } catch (java.io.IOException e) {
         resp.elapsed = System.currentTimeMillis() - t0
-        throw new IllegalStateException("timed out after ${timeoutMs} ms (the server may still be working on the request)")
+        if (timedOut.get() || e instanceof java.net.SocketTimeoutException || e instanceof org.apache.http.conn.ConnectTimeoutException)
+            throw new IllegalStateException("timed out after ${timeoutMs} ms (the server may still be working on the request)")
+        throw e
     } finally {
+        timer.cancel()
         r.endMs = System.currentTimeMillis()
     }
 }

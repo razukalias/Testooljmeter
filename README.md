@@ -8,7 +8,7 @@ JMeter as its own sample, with its own name, status code and time (View Results 
 
 ## Install
 
-1. **JMeter 5.6.x and Java 11 or newer.** (JMeter itself runs on Java 8, but the runner uses the JDK's HTTP client.)
+1. **JMeter 5.6.x on Java 8 up to 21.** (Tested on Java 8 and 21. Java 22 and newer do not work with the Groovy 3 that JMeter 5.6 ships.) HTTP is sent with the Apache HttpClient that comes with JMeter, so nothing extra is needed.
 2. **Add Apache POI to JMeter's `lib` folder** (it reads and writes the Excel files):
    `.\setup-libs.ps1 -JMeterHome C:\apache-jmeter-5.6.3` and restart JMeter. The script skips jars that are already there.
    Manual alternative: put these from Maven Central into `lib`: `poi`, `poi-ooxml`, `poi-ooxml-lite` (5.2.5), `xmlbeans` (5.2.0),
@@ -54,12 +54,12 @@ jmeter -n -t TsRunner.jmx -l results.jtl -Jts.root=C:\TsTesttool-cluad -Jts.inst
 2. Open `TsRunner.jmx` in JMeter and press Start. The window already points at `example\`. Pick instance **HttpVerbs**, any environment, **Run**.
    Or: `jmeter -n -t TsRunner.jmx -l results.jtl -Jts.instance=HttpVerbs -Jts.env=t`
 
-The workbook has 6 testcases (36 samples in total, all expected to pass):
+The workbook has 6 testcases (37 samples in total, all expected to pass):
 
 | Testcase | Verbs and features |
 |---|---|
 | 1 CRUD flow (2 rows) | POST create, GET, PUT, PATCH, DELETE, then GET gives 404. The new id is carried on with `<From_response_Create.id_r>` |
-| 2 Read variants | GET with a query string, HEAD, OPTIONS, a custom request header |
+| 2 Read variants | GET with a query string, HEAD, OPTIONS, a custom request header, a custom verb (PURGE) |
 | 3 Login and token | POST login, then GET with `Bearer <From_response_Login.token_r>`; without the token it must answer 401 |
 | 4 Status and body types | status codes 404, 418, 503 as expected results, a form body, a 300 ms delay |
 | 5 GraphQL (2 rows) | the template becomes the GraphQL body |

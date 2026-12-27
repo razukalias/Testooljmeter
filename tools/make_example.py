@@ -45,6 +45,7 @@ steps = [
     [None, None, "Head", "HTTP", "True", "", "/api/items/2", "HEAD", "", 0, "", ""],
     [None, None, "Options", "HTTP", "True", "", "/api/items", "OPTIONS", "", 0, "", ""],
     [None, None, "EchoHeader", "HTTP", "True", "", "/api/echo/trace?run=_dataid_", "GET", "", 0, '{"headers": {"X-Trace": "trace-_dataid_"}}', ""],
+    [None, None, "Purge", "HTTP", "True", "", "/api/echo/purge", "PURGE", "", 0, "", ""],
     # 3  login, then use the token
     [3, "Login and token", "Login", "HTTP", "True", "Templates/login.json", "/api/login", "POST", J, 0, "", "True"],
     [None, None, "Secure", "HTTP", "True", "", "/api/secure", "GET", "", 0, '{"headers": {"Authorization": "Bearer <From_response_Login.token_r>"}}', ""],
@@ -82,7 +83,7 @@ req = [
 cols = ["Create.statusCode", "Create.name", "{contains}Create.headers.location", "GetCreated.statusCode", "GetCreated.name",
         "Replace.statusCode", "Replace.name", "Patch.price", "Patch.name", "Delete.statusCode", "GetDeleted.statusCode", "GetDeleted.error",
         "Health.state", "ListFiltered.count", "{contains}ListFiltered.items[0].name", "GetSeed.name", "Head.statusCode", "Head.headers.x-item-name",
-        "Options.statusCode", "{contains}Options.headers.allow", "EchoHeader.headers.x-trace", "EchoHeader.query.run",
+        "Options.statusCode", "{contains}Options.headers.allow", "EchoHeader.headers.x-trace", "EchoHeader.query.run", "Purge.method",
         "Login.statusCode", "{exists}Login.token", "Secure.statusCode", "Secure.user", "SecureNoToken.statusCode",
         "NotFound.statusCode", "Teapot.statusCode", "Unavailable.statusCode", "FormPost.form.name", "FormPost.form.city", "Delay.statusCode",
         "Country.data.country.name", "ReadNote.output", "Calc.output"]
@@ -95,7 +96,7 @@ RESP = {
                          "Patch.name": "_name_ v2", "Delete.statusCode": 204, "GetDeleted.statusCode": 404, "GetDeleted.error": "not found"},
     ("Read variants", "a"): {"Health.state": "ok", "ListFiltered.count": 2, "{contains}ListFiltered.items[0].name": "pl", "GetSeed.name": "pear",
                              "Head.statusCode": 200, "Head.headers.x-item-name": "pear", "Options.statusCode": 204, "{contains}Options.headers.allow": "POST",
-                             "EchoHeader.headers.x-trace": "trace-_dataid_", "EchoHeader.query.run": "_dataid_"},
+                             "EchoHeader.headers.x-trace": "trace-_dataid_", "EchoHeader.query.run": "_dataid_", "Purge.method": "PURGE"},
     ("Login and token", "a"): {"Login.statusCode": 200, "{exists}Login.token": "x", "Secure.statusCode": 200, "Secure.user": "_user_", "SecureNoToken.statusCode": 401},
     ("Status and body types", "a"): {"NotFound.statusCode": 404, "Teapot.statusCode": 418, "Unavailable.statusCode": 503,
                                      "FormPost.form.name": "_name_", "FormPost.form.city": "_city_", "Delay.statusCode": 200},
