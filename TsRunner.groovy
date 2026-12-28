@@ -920,8 +920,23 @@ void runChecks(Map st, Map task, Map step, Map r) {
 def clientFor(Map st, Map task) {
     if (task.run.client == null) {
         // Apache HttpClient 4.x is part of JMeter (lib/httpclient-4.5.x.jar), so this also runs on Java 8. One client (with its own cookie jar) per row.
-        def b = org.apache.http.impl.client.HttpClients.custom()
-            .setDefaultCookieStore(new org.apache.http.impl.client.BasicCookieStore())
+        // Windows integrated authentication (Negotiate / NTLM / Kerberos with the logged-on Windows user): used when httpclient-win and JNA are in lib
+        // (setup-libs.ps1 adds them) and the runner is on Windows. It only does something when the server answers 401 with such a challenge.
+        def b = null
+        boolean integrated = false
+        if (!P('ts.winauth', 'true').equalsIgnoreCase('false')) {
+            try {
+                Class win = Class.forName('org.apache.http.impl.client.WinHttpClients')
+                if (win.isWinAuthAvailable()) { b = win.custom(); integrated = true }
+            } catch (Throwable ignore) { }
+        }
+        if (b == null) b = org.apache.http.impl.client.HttpClients.custom()
+        if (!st.winAuthNoted) {
+            st.winAuthNoted = true
+            note(st, 'INFO', integrated ? 'Windows integrated authentication is on (the logged-on Windows user answers Negotiate / NTLM challenges).'
+                                        : 'Windows integrated authentication is off (httpclient-win and JNA are not in JMeter\'s lib folder, or this is not Windows).')
+        }
+        b.setDefaultCookieStore(new org.apache.http.impl.client.BasicCookieStore())
             .setRedirectStrategy(org.apache.http.impl.client.LaxRedirectStrategy.INSTANCE)
             .setDefaultRequestConfig(org.apache.http.client.config.RequestConfig.custom().setCookieSpec(org.apache.http.client.config.CookieSpecs.STANDARD).build())
             .disableAutomaticRetries()

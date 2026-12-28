@@ -10,6 +10,8 @@ set "JAVA_HOME=C:\java\jdk8"
 set "JMETER_HOME=C:\Users\Razzouk\OneDrive\Desktop\jemeter\apache-jmeter-5.6.3"
 
 set "PATH=%JAVA_HOME%\bin;%PATH%"
+rem If an https site gives "PKIX path building failed" (a certificate Java does not trust, e.g. a company CA), remove the word rem from the next line:
+rem set "JVM_ARGS=-Djavax.net.ssl.trustStore=NONE -Djavax.net.ssl.trustStoreType=Windows-ROOT"
 echo JAVA_HOME   = %JAVA_HOME%
 echo JMETER_HOME = %JMETER_HOME%
 echo This script folder = %~dp0

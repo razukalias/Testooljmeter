@@ -1,5 +1,5 @@
 <#
-  Downloads the libraries TsRunner.groovy needs (Apache POI, to read and write the Excel workbooks) into JMeter's lib folder.
+  Downloads the libraries TsRunner.groovy needs (Apache POI, to read and write the Excel workbooks, and httpclient-win + JNA for Windows integrated authentication) into JMeter's lib folder.
   JMeter already has commons-io, commons-codec, commons-collections4, commons-math3 and log4j; jars that are already in lib are left alone. Older or newer versions of the libraries listed below are moved to <JMeterHome>\lib-old-versions.
 
   Usage (PowerShell):   .\setup-libs.ps1 -JMeterHome C:\apache-jmeter-5.6.3
@@ -20,7 +20,11 @@ $jars = @(
     @('org/apache/xmlbeans/xmlbeans/5.2.0',             'xmlbeans-5.2.0.jar'),
     @('org/apache/commons/commons-compress/1.26.0',     'commons-compress-1.26.0.jar'),
     @('com/zaxxer/SparseBitSet/1.3',                    'SparseBitSet-1.3.jar'),
-    @('com/github/virtuald/curvesapi/1.08',             'curvesapi-1.08.jar')
+    @('com/github/virtuald/curvesapi/1.08',             'curvesapi-1.08.jar'),
+    # Windows integrated authentication (Negotiate / NTLM / Kerberos with the logged-on user)
+    @('org/apache/httpcomponents/httpclient-win/4.5.14', 'httpclient-win-4.5.14.jar'),
+    @('net/java/dev/jna/jna/5.13.0',                    'jna-5.13.0.jar'),
+    @('net/java/dev/jna/jna-platform/5.13.0',           'jna-platform-5.13.0.jar')
 )
 
 foreach ($jar in $jars) {

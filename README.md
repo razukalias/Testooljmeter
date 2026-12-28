@@ -71,6 +71,16 @@ The mock server's routes are listed at the top of `mockserver\main.go`. `POST /a
 Rebuild the exe with Go: `cd mockserver && set GOOS=windows && go build -ldflags="-s -w" -o TsMockServer.exe .`
 Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyxl`).
 
+## HTTPS certificates and Windows login (real systems)
+
+- **"PKIX path building failed ... unable to find valid certification path"**: Java does not trust the site's certificate (typically a company CA that Windows knows but Java does not).
+  This is not a login problem. Either
+  - let Java use the Windows certificate store: in `start-jmeter.cmd` remove the `rem` before the `JVM_ARGS` line (it sets `-Djavax.net.ssl.trustStore=NONE -Djavax.net.ssl.trustStoreType=Windows-ROOT`), or
+  - for test environments only: set `ts.insecure=true` (in `bin\user.properties`, or `-Jts.insecure=true`). Any certificate is accepted then.
+- **Windows integrated authentication** (the site answers `401` with Negotiate or NTLM): the runner uses the logged-on Windows user when `httpclient-win` and JNA are in JMeter's `lib`
+  (`setup-libs.ps1` downloads them) and it runs on 64-bit Java on Windows. The log says at the start whether it is on:
+  `Windows integrated authentication is on/off`. Switch it off with `ts.winauth=false`. Not tested against a real Windows domain by the author.
+
 ## Where the results are
 
 In the instance folder: `History\` (one `.xlsx` per row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.

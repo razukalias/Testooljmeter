@@ -1,5 +1,6 @@
 // TsMockServer - a small local REST server for trying the TsRunner JMeter plan.
 // No setup needed: run TsMockServer.exe (default port 8099) or  TsMockServer.exe 9000
+// HTTPS with a self-signed certificate (to try the "PKIX path building failed" case):  TsMockServer.exe 8443 tls
 //
 //	GET    /api/health
 //	GET    /api/items?q=text&limit=5      list, optional filter and limit
@@ -19,10 +20,18 @@
 package main
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"math/big"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -329,7 +338,34 @@ func main() {
 	})
 
 	addr := "127.0.0.1:" + port
+	if len(os.Args) > 2 && strings.EqualFold(os.Args[2], "tls") {
+		cert := selfSigned()
+		srv := &http.Server{Addr: addr, Handler: logged, TLSConfig: &tls.Config{Certificates: []tls.Certificate{cert}}}
+		fmt.Println("TsMockServer listening on https://" + addr + "  (self-signed certificate: clients must not verify it)")
+		fmt.Println("Try https://" + addr + "/api/health   (Ctrl+C or close this window to stop)")
+		log.Fatal(srv.ListenAndServeTLS("", ""))
+	}
 	fmt.Println("TsMockServer listening on http://" + addr)
 	fmt.Println("Try http://" + addr + "/api/health   (Ctrl+C or close this window to stop)")
 	log.Fatal(http.ListenAndServe(addr, logged))
+}
+
+// a throw-away certificate for 127.0.0.1 and localhost, made at start-up
+func selfSigned() tls.Certificate {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		log.Fatal(err)
+	}
+	tpl := x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()), Subject: pkix.Name{CommonName: "TsMockServer"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(365 * 24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		DNSNames: []string{"localhost"}, IPAddresses: nil,
+	}
+	tpl.IPAddresses = append(tpl.IPAddresses, net.ParseIP("127.0.0.1"))
+	der, err := x509.CreateCertificate(rand.Reader, &tpl, &tpl, &key.PublicKey, key)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
 }
