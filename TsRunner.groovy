@@ -277,7 +277,11 @@ Map readModel(File xlsx) {
             entry.steps << [tc: tc, name: stepName, typeRaw: typeRaw, type: lc(typeRaw).replaceAll('[^a-z0-9]', ''), rowNum: row.num, order: ++order,
                             enabled: !(enabledText in ['false', '0', 'no', 'n']), template: (v['templetsource'] ?: '').trim(), url: (v['targeturl'] ?: '').trim(),
                             verb: (v['verb'] ?: '').trim(), ctype: (v['contenttype'] ?: '').trim(), wait: wait, cfgText: cfgText, cfg: cfg, cfgError: cfgError,
-                            stop: stopText in ['true', '1', 'yes', 'y'], timeout: timeout]
+                            stop: stopText in ['true', '1', 'yes', 'y'], timeout: timeout,
+                            ignoreEmpty: lc(v['ignoreempty']) in ['true', '1', 'yes', 'y'],
+                            assertOn: !(lc(v['assert']) in ['false', '0', 'no', 'n']),
+                            expectedStatus: (v['expectedstatus'] ?: '').trim().split('[,;\\s]+').findAll { it.matches('\\d{3}') }.collect { it as int },
+                            hdrCols: config.headers.findAll { it.toLowerCase().startsWith('header_') && it.length() > 7 }.collectEntries { h -> [(h.substring(7)): (v[h] ?: '').trim()] }]
         }
         names.each { tc, n -> if (model.testcases[tc]) model.testcases[tc].name = n }
         model.testcases.each { tc, e -> if (!e.name) e.name = "Testcase ${tc}" }
@@ -645,11 +649,121 @@ void beginTask(Map st, Map task) {
     task.began = true
     Map v = new TreeMap(String.CASE_INSENSITIVE_ORDER)
     st.envVars.each { k, val -> v[k] = val }
-    task.reqRow.v.each { k, val -> v[k] = val }
     v['env'] = st.env
-    task.run = [vars: v, responses: new TreeMap(String.CASE_INSENSITIVE_ORDER), client: null]
+    task.skippedSteps = 0
+    task.run = [vars: v, responses: new TreeMap(String.CASE_INSENSITIVE_ORDER), client: null, cells: new TreeMap(String.CASE_INSENSITIVE_ORDER),
+                resolving: new HashSet<String>(), scoped: new ArrayList<String>(), errors: new TreeMap(String.CASE_INSENSITIVE_ORDER), curStep: '']
     task.checks = parseChecks(st, task)
 }
+
+@Field final Set<String> ROW_META = ['testcaseindex', 'testcase', 'dataid', 'dontrun'] as Set
+
+// The columns of the request row as variables for ONE step, the way the original tool does it:
+//   "createcase.serie" is _serie_ in the step createcase (and only there); a column without a prefix (Keyflow, corrilationid, Description) is visible in every step.
+void scopeVars(Map st, Map task, Map step) {
+    Map vars = task.run.vars
+    task.run.scoped.each { vars.remove(it) }
+    task.run.scoped.clear()
+    st.envVars.each { k, val -> if (!vars.containsKey(k)) vars[k] = val }
+    task.run.curStep = step.name
+    task.run.errors.clear()
+    Map<String, String> pick = new TreeMap(String.CASE_INSENSITIVE_ORDER)        // variable name -> column header
+    task.reqRow.v.keySet().each { String h -> if (!ROW_META.contains(h.toLowerCase()) && h.indexOf('.') < 0) pick[h] = h }
+    String prefix = step.name.toLowerCase() + '.'
+    task.reqRow.v.keySet().each { String h -> if (h.toLowerCase().startsWith(prefix) && h.length() > prefix.length()) pick[h.substring(prefix.length())] = h }
+    pick.each { String name, String h ->
+        try { vars[name] = cellValue(st, task, h) } catch (Throwable t) { vars[name] = ''; task.run.errors[name] = t.message }
+        task.run.scoped << name
+    }
+}
+
+// The value of one request cell with <guid>, <randomnumber_8>, <datum:..>, <From_response_..> and so on filled in. Done once per row, so that a cell
+// referred to later (<From_request_MM.filnamn_r>) is exactly what was sent.
+String cellValue(Map st, Map task, String header) {
+    Map cells = task.run.cells
+    if (cells.containsKey(header)) return cells[header]
+    String raw = (task.reqRow.v[header] ?: '').trim()
+    if (!task.run.resolving.add(header)) throw new IllegalStateException("The request cell '${header}' refers to itself.")
+    try {
+        String val = raw.isEmpty() ? '' : resolveText(st, task, raw)
+        cells[header] = val
+        return val
+    } finally { task.run.resolving.remove(header) }
+}
+
+// a request column of this row, in the form of its header ("MM.filnamn") or, in the current step, of its short name ("filnamn")
+String requestHeader(Map task, String ref) {
+    if (task.reqRow.v.containsKey(ref)) return ref
+    String own = task.run.curStep + '.' + ref
+    return task.reqRow.v.containsKey(own) ? own : null
+}
+
+String randomDigits(int n) {
+    Random rnd = new Random()
+    StringBuilder sb = new StringBuilder().append(1 + rnd.nextInt(9))
+    for (int i = 1; i < n; i++) sb.append(rnd.nextInt(10))
+    return sb.toString()
+}
+
+// .NET custom date format, as the original tool does it (mm is MINUTES, MM is the month: "yyyymmdd" gives year + minutes + day, like in the original)
+String dotnetDate(String fmt) {
+    java.time.LocalDateTime t = java.time.LocalDateTime.now()
+    StringBuilder sb = new StringBuilder()
+    int i = 0
+    while (i < fmt.length()) {
+        char c = fmt.charAt(i)
+        int j = i
+        while (j < fmt.length() && fmt.charAt(j) == c) j++
+        int n = j - i
+        switch (c) {
+            case 'y' as char: sb.append(n >= 3 ? String.format('%04d', t.year) : String.format('%02d', t.year % 100)); break
+            case 'M' as char:
+                if (n == 1) sb.append(t.monthValue) else if (n == 2) sb.append(String.format('%02d', t.monthValue))
+                else sb.append(t.month.getDisplayName(n == 3 ? java.time.format.TextStyle.SHORT : java.time.format.TextStyle.FULL, Locale.getDefault()))
+                break
+            case 'd' as char:
+                if (n == 1) sb.append(t.dayOfMonth) else if (n == 2) sb.append(String.format('%02d', t.dayOfMonth))
+                else sb.append(t.dayOfWeek.getDisplayName(n == 3 ? java.time.format.TextStyle.SHORT : java.time.format.TextStyle.FULL, Locale.getDefault()))
+                break
+            case 'H' as char: sb.append(n == 1 ? t.hour.toString() : String.format('%02d', t.hour)); break
+            case 'h' as char: int h12 = t.hour % 12 == 0 ? 12 : t.hour % 12; sb.append(n == 1 ? h12.toString() : String.format('%02d', h12)); break
+            case 'm' as char: sb.append(n == 1 ? t.minute.toString() : String.format('%02d', t.minute)); break
+            case 's' as char: sb.append(n == 1 ? t.second.toString() : String.format('%02d', t.second)); break
+            case 'f' as char: sb.append(String.format('%09d', t.nano).substring(0, Math.min(n, 9))); break
+            case 't' as char: String ap = t.hour < 12 ? 'AM' : 'PM'; sb.append(n == 1 ? ap.substring(0, 1) : ap); break
+            default: for (int k = 0; k < n; k++) sb.append(c)
+        }
+        i = j
+    }
+    return sb.toString()
+}
+
+// ignoreempty: members that are empty after the placeholders were filled in (""/null/{}) are left out of the JSON; [] stays
+def pruneEmpty(def node) {
+    if (node instanceof Map) {
+        Map out = new LinkedHashMap()
+        node.each { k, v -> def pv = pruneEmpty(v); if (!emptyJson(pv)) out[k] = pv }
+        return out
+    }
+    if (node instanceof List) return node.collect { pruneEmpty(it) }.findAll { !emptyJson(it) }
+    return node
+}
+// JSON with 2-space indentation, non-ASCII characters left as they are (JsonOutput.prettyPrint would turn them into \\u00f6)
+String prettyJson(def node, int level) {
+    String pad = '  ' * (level + 1), end = '  ' * level
+    if (node instanceof Map) {
+        if (node.isEmpty()) return '{}'
+        return '{\n' + node.collect { k, v -> pad + jsonText(k.toString()) + ': ' + prettyJson(v, level + 1) }.join(',\n') + '\n' + end + '}'
+    }
+    if (node instanceof List) {
+        if (node.isEmpty()) return '[]'
+        return '[\n' + node.collect { pad + prettyJson(it, level + 1) }.join(',\n') + '\n' + end + ']'
+    }
+    return jsonText(node)
+}
+String jsonText(def v) { return new groovy.json.JsonGenerator.Options().disableUnicodeEscaping().build().toJson(v) }
+
+boolean emptyJson(def v) { return v == null || (v instanceof CharSequence && v.toString().isEmpty()) || (v instanceof Map && v.isEmpty()) }
 
 // true while there is a step left to run; closes finished rows (history file) on the way
 boolean advance(Map st) {
@@ -663,12 +777,14 @@ boolean advance(Map st) {
     return false
 }
 
+String histCell(Map task, String header) { return task.run.cells.containsKey(header) ? task.run.cells[header] : (task.reqRow.v[header] ?: '') }
+
 void finishTask(Map st, Map task) {
     if (task.finished) return
     task.finished = true
-    task.stats.skipped = Math.max(0, task.steps.size() - task.stepIdx)
+    task.stats.skipped = task.skippedSteps + Math.max(0, task.steps.size() - task.stepIdx)
     st.totals.rows++
-    st.totals.steps += task.stepIdx
+    st.totals.steps += task.stepIdx - task.skippedSteps
     ['passed', 'failed', 'bugs', 'skipped'].each { st.totals[it] += task.stats[it] }
     if (task.stats.failed > 0) st.totals.failedRows++
     if (task.results) {
@@ -697,6 +813,11 @@ String contentTypeFor(String c) {
     return known.containsKey(k) ? known[k] : t
 }
 
+String varText(Map task, String name) {
+    if (task.run.errors.containsKey(name)) throw new IllegalStateException("Variable '${name}': ${task.run.errors[name]}")
+    return (task.run.vars[name] ?: '').toString()
+}
+
 String resolveText(Map st, Map task, String text) {
     if (text == null || text.isEmpty()) return ''
     Map vars = task.run.vars
@@ -706,16 +827,21 @@ String resolveText(Map st, Map task, String text) {
     List<String> curly = (['env', 'environment'] + st.envVars.keySet().collect { it.toString() }).findAll { !it.isEmpty() }.unique().sort { -it.length() }
     String curlyAlt = curly.collect { Pattern.quote(it) }.join('|')
     // groups: 1,2 = <From_..>   3 = <runscript(..)>   4 = _*column*_   5 = {env}   6 = _column_
-    String rx = '<From_(response|request)_([^<>]+)>|<runscript\\((.*?)\\)>|_\\*([^*<>]+?)\\*_|\\{(' + curlyAlt + ')\\}' + (alt ? "|_(${alt})_" : '')
-    Matcher m = Pattern.compile(rx, Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(text)
+    // groups 7-11: <guid>, <randomnumber> / <randomnumber_8>, <datum> / <datum:yyyy-MM-dd>
+    String rx = '<From_(response|request)_([^<>]+)>|<runscript\\((.*?)\\)>|_\\*([^*<>]+?)\\*_|\\{(' + curlyAlt + ')\\}' + "|_(${alt ?: '(?!)'})_" +
+                '|<(guid)>|<(randomnumber)(?:_(\\d+))?>|<(datum)(?::([^<>]*))?>'
+    Matcher m = Pattern.compile(rx, Pattern.CASE_INSENSITIVE | Pattern.DOTALL | Pattern.UNICODE_CASE).matcher(text)
     StringBuffer sb = new StringBuffer()
     while (m.find()) {
         String rep
         if (m.group(1) != null) rep = fromToken(st, task, m.group(1).toLowerCase(), m.group(2))
         else if (m.group(3) != null) rep = stringify(new GroovyShell(scriptBinding(st, task)).evaluate(m.group(3)))
-        else if (m.group(4) != null) rep = (vars[m.group(4).trim()] ?: '').toString()
+        else if (m.group(4) != null) rep = varText(task, m.group(4).trim())
         else if (m.group(5) != null) rep = envSetting(st, m.group(5))
-        else rep = (vars[m.group(6)] ?: '').toString()
+        else if (m.group(6) != null) rep = varText(task, m.group(6))
+        else if (m.group(7) != null) rep = UUID.randomUUID().toString()
+        else if (m.group(8) != null) rep = randomDigits(m.group(9) ? (m.group(9) as int) : 6)
+        else rep = dotnetDate(m.group(11) ?: 'yyyy-MM-dd')
         m.appendReplacement(sb, Matcher.quoteReplacement(rep ?: ''))
     }
     m.appendTail(sb)
@@ -743,7 +869,7 @@ def resolveDeep(Map st, Map task, def node) {
     if (node instanceof CharSequence) {
         String str = node.toString()
         java.util.regex.Matcher tm = Pattern.compile('^\\s*_\\*([^*<>]+?)\\*_\\s*$').matcher(str)
-        if (tm.matches()) return typedValue((task.run.vars[tm.group(1).trim()] ?: '').toString())
+        if (tm.matches()) return typedValue(varText(task, tm.group(1).trim()))
         return resolveText(st, task, str)
     }
     if (node instanceof Map) { Map o = new LinkedHashMap(); node.each { k, v -> o[k] = resolveDeep(st, task, v) }; return o }
@@ -762,9 +888,14 @@ String fromToken(Map st, Map task, String kind, String body) {
             row = st.model.requestByNum[suffix as int]
             if (row == null) throw new IllegalStateException("<From_request_${body}>: the request sheet has no row ${suffix}.")
         }
-        String val = row.v[ref]
-        if (val == null) throw new IllegalStateException("<From_request_${body}>: the request sheet has no column '${ref}'.")
-        return val
+        if (row != task.reqRow) {
+            String other = row.v[ref]
+            if (other == null) throw new IllegalStateException("<From_request_${body}>: the request sheet has no column '${ref}'.")
+            return other
+        }
+        String hdr = requestHeader(task, ref)
+        if (hdr == null) throw new IllegalStateException("<From_request_${body}>: the request sheet has no column '${ref}'.")
+        return cellValue(st, task, hdr)
     }
     int dot = ref.indexOf('.')
     String stepName = dot > 0 ? ref.substring(0, dot) : ref
@@ -844,7 +975,7 @@ List<Map> parseChecks(Map st, Map task) {
         String verb = hv.verb
         String expected = cell
         Matcher vm = Pattern.compile('^\\s*\\{([^}]*)\\}(.*)$', Pattern.DOTALL).matcher(cell)
-        if (vm.matches()) { verb = normVerb(vm.group(1)); expected = vm.group(2) }
+        if (vm.matches()) { verb = vm.group(1).split('\\|').collect { normVerb(it) }.join('|'); expected = vm.group(2) }
         boolean knownBug = false
         String bugText = ''
         Matcher bm = bug.matcher(expected)
@@ -862,6 +993,7 @@ List<Map> parseChecks(Map st, Map task) {
 boolean numeric(String s) { return s != null && s.trim().matches('-?\\d+(\\.\\d+)?([eE][-+]?\\d+)?') }
 
 boolean eqValues(String a, String b) {
+    if (a.equalsIgnoreCase('true') || a.equalsIgnoreCase('false')) if (b.equalsIgnoreCase('true') || b.equalsIgnoreCase('false')) return a.equalsIgnoreCase(b)
     if (numeric(a) && numeric(b)) return new BigDecimal(a.trim()).compareTo(new BigDecimal(b.trim())) == 0
     return a == b
 }
@@ -873,6 +1005,7 @@ int cmpValues(String a, String b) {
 
 boolean verbHolds(String verb, boolean found, String actual, String expected) {
     String a = found ? (actual ?: '') : ''
+    if (verb.contains('|')) return verb.split('\\|').any { verbHolds(it, found, actual, expected) }       // {eq|empty}: one of them is enough
     switch (verb) {
         case 'exists': return found
         case 'notexists': return !found
@@ -896,7 +1029,7 @@ boolean verbHolds(String verb, boolean found, String actual, String expected) {
 
 void runChecks(Map st, Map task, Map step, Map r) {
     Map resp = task.run.responses[step.name]
-    List<Map> mine = task.checks.findAll { it.step.equalsIgnoreCase(step.name) }
+    List<Map> mine = step.assertOn ? task.checks.findAll { it.step.equalsIgnoreCase(step.name) } : []
     if (resp == null) return
     mine.each { c ->
         Map res = [header: c.header, verb: c.verb, expected: c.expected, actual: '', result: 'PASS', note: '']
@@ -1003,6 +1136,10 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
     }
     String text = resolveText(st, task, rawText)
     String body = text
+    if (step.ignoreEmpty && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
+        def tree = parseJson(text)
+        if (tree != null) body = prettyJson(pruneEmpty(tree), 0)
+    }
     if (graphql) {
         if (text.trim().startsWith('{') && text.contains('"query"')) body = text
         else {
@@ -1014,13 +1151,14 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
                 // parse first, so that "_*column*_" can give a number; fall back to text replacement when the JSON only becomes valid afterwards
                 try { gv = resolveDeep(st, task, parseJson(gv.toString())) } catch (Throwable ignore) { gv = parseJson(resolveText(st, task, gv.toString())) }
             } else if (gv != null) gv = resolveDeep(st, task, gv)
-            if (gv) payload.variables = gv
-            body = JsonOutput.toJson(payload)
+            if (gv != null) payload.variables = gv
+            body = new groovy.json.JsonGenerator.Options().disableUnicodeEscaping().build().toJson(payload)
         }
     }
     String verb = (step.verb ?: (body ? 'POST' : 'GET')).toUpperCase()
     if (graphql && !step.verb) verb = 'POST'
     Map headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
+    step.hdrCols.each { k, v -> String hv = resolveText(st, task, v); if (hv) headers[k] = hv }       // config columns header_Accept, header_X-Correlation-Id ...
     def hdr = jget(step.cfg, 'headers')
     if (hdr instanceof Map) hdr.each { k, v -> headers[k.toString()] = resolveText(st, task, v?.toString()) }
     String ctype = contentTypeFor(step.ctype ?: (jget(step.cfg, 'contentType')?.toString() ?: (body ? 'application/json' : '')))
@@ -1029,7 +1167,7 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
         Matcher um = Pattern.compile('(?<![A-Za-z0-9])_[A-Za-z][A-Za-z0-9.]*_(?![A-Za-z0-9])').matcher(body)
         Set<String> left = new LinkedHashSet<String>()
         while (um.find()) left << um.group()
-        if (left) note(st, 'WARN', "Placeholders not replaced in the request: ${left.join(', ')}. The request sheet row has the columns: ${task.reqRow.v.keySet().join(', ')}")
+        if (left) note(st, 'WARN', "Placeholders not replaced in the request: ${left.join(', ')}. The variables of step '${step.name}' are: ${task.run.vars.keySet().join(', ')}")
     }
     if (ctype && body && !headers.containsKey('content-type')) headers['Content-Type'] = ctype
     long timeoutMs = (((step.timeout ?: DEFAULT_TIMEOUT_SECONDS).toString().toBigDecimal()) * 1000).longValue()
@@ -1141,6 +1279,7 @@ void runScript(Map st, Map task, Map step, Map r) {
 Map executeStep(Map st, Map task, Map step) {
     Map r = [ok: true, status: null, message: '', request: '', response: '', url: '', verb: '', startMs: 0L, endMs: 0L, checks: [], bug: false, error: null]
     try {
+        scopeVars(st, task, step)
         if (step.wait > 0) Thread.sleep(step.wait as long)
         switch (step.type) {
             case 'http': runHttp(st, task, step, r, false); break
@@ -1158,8 +1297,9 @@ Map executeStep(Map st, Map task, Map step) {
     }
     if (r.error == null) {
         runChecks(st, task, step, r)
-        boolean statusChecked = task.checks.any { it.step.equalsIgnoreCase(step.name) && it.path.equalsIgnoreCase('statuscode') }
-        if (!statusChecked && r.status != null && r.status >= 400) { r.ok = false; r.error = "HTTP ${r.status} (add a statusCode check in the response sheet if this is expected)" }
+        boolean statusChecked = task.checks.any { it.step.equalsIgnoreCase(step.name) && it.path.equalsIgnoreCase('statuscode') } || step.expectedStatus
+        if (step.expectedStatus && r.status != null && !step.expectedStatus.contains(r.status)) { r.ok = false; r.error = "HTTP ${r.status}, expected ${step.expectedStatus.join(' or ')} (expectedstatus in the config sheet)" }
+        else if (!statusChecked && r.status != null && r.status >= 400) { r.ok = false; r.error = "HTTP ${r.status} (add a statusCode check in the response sheet if this is expected)" }
         long failed = r.checks.count { it.result == 'FAIL' }
         if (failed > 0) { r.ok = false; r.error = r.checks.findAll { it.result == 'FAIL' }.collect { "${it.header}: ${it.note}" }.join('; ') }
         r.bug = r.ok && r.checks.any { it.result == 'BUG' }
@@ -1218,6 +1358,16 @@ void tsInit() {
     }
 }
 
+// the dontrun column of the request sheet: names of the steps that are not run for this row (true / all / * = every step)
+String dontRunReason(Map task, Map step) {
+    String d = (task.reqRow.v['dontrun'] ?: '').trim()
+    if (!d) return null
+    List<String> names = d.split('[,;|\\s]+').collect { it.toLowerCase() }.findAll { it }
+    if (names.contains(step.name.toLowerCase())) return 'request.dontrun'
+    if (names.any { it in ['true', 'yes', 'all', '*', '1'] }) return 'request.dontrun = ' + d
+    return null
+}
+
 void tsStep() {
     Map st = props.get('ts.state')
     if (st == null || !advance(st)) {
@@ -1228,6 +1378,16 @@ void tsStep() {
     }
     Map task = st.queue[st.taskIdx]
     Map step = task.steps[task.stepIdx]
+    String skip = dontRunReason(task, step)
+    if (skip) {
+        task.stepIdx++; task.skippedSteps++
+        note(st, 'INFO', "TC${task.tc} ${task.tcName} / ${task.dataId} / ${step.name}: step skipped (${skip})")
+        SampleResult.setSampleLabel("TC${task.tc} ${task.tcName} / ${task.dataId} / ${step.name} (skipped)".toString())
+        SampleResult.setSuccessful(true)
+        SampleResult.setResponseData(skip, 'UTF-8')
+        props.put('ts.more', advance(st) ? 'true' : 'false')
+        return
+    }
     Map r = executeStep(st, task, step)
     task.stepIdx++
     if (!r.ok) { task.stats.failed++; if (step.stop) { task.stopped = true; note(st, 'WARN', "TC${task.tc} / ${task.dataId}: stopping the row after '${step.name}' (stoponfailure)") } }
@@ -1294,10 +1454,10 @@ void writeHistory(Map st, Map task) {
             seq++
             Map vars = task.run.vars
             cfgRows << [st.runId, 1, st.env, task.tc, task.tcName, s.name, s.typeRaw, seq, s.template, r.url ?: s.url, s.verb, s.ctype, s.wait, maskSecrets(s.cfgText)]
-            reqRows << ([st.runId, 1, st.env, task.tc, task.tcName, task.dataId, s.name] + reqVarCols.collect { vars[it] ?: '' })
+            reqRows << ([st.runId, 1, st.env, task.tc, task.tcName, task.dataId, s.name] + reqVarCols.collect { histCell(task, it) })
             respRows << [st.runId, 1, st.env, task.tc, task.tcName, task.dataId, s.name, r.status, (r.endMs - r.startMs), r.ok ? (r.bug ? 'BUG' : 'PASS') : 'FAIL', r.message, r.response]
             r.checks.each { c -> checkRows << [st.runId, st.env, task.tc, task.dataId, s.name, c.header, c.verb, c.expected, c.actual, c.result, c.note] }
-            reqVarCols.each { n -> valueRows << [st.runId, task.tc, task.tcName, task.dataId, 1, st.env, s.name, n, vars[n] ?: ''] }
+            reqVarCols.each { n -> valueRows << [st.runId, task.tc, task.tcName, task.dataId, 1, st.env, s.name, n, histCell(task, n)] }
         }
         writeSheet(wb, 'Config', ['runid', 'iteration', 'environment', 'testcaseindex', 'testcase', 'stepname', 'steptype', 'sequenceorder', 'templetsource', 'targeturl', 'verb', 'contenttype', 'wait', 'stepconfig'], cfgRows)
         writeSheet(wb, 'Request', ['runid', 'iteration', 'environment', 'testcaseindex', 'testcase', 'dataid', 'stepname'] + reqVarCols, reqRows)

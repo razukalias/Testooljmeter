@@ -81,6 +81,18 @@ Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyx
   (`setup-libs.ps1` downloads them; JNA must be version 4.5.2, newer 5.x versions fail with `NoSuchMethodError ... Sspi$SecBufferDesc`) and it runs on 64-bit Java on Windows. The log says at the start whether it is on:
   `Windows integrated authentication is on/off`. Switch it off with `ts.winauth=false`. Not tested against a real Windows domain by the author.
 
+## How the workbook is read (checked against a real DataEngine workbook and the original tool's logs)
+
+- **Request columns and `_name_`.** A column `createcase.serie` is the variable `_serie_` **in the step `createcase` only**. A column without a prefix (`Keyflow`, `corrilationid`, `Description`) is visible in every step.
+  `<From_request_MM.filnamn_r>` reads the column `MM.filnamn` (or, inside the step `MM`, `<From_request_filnamn_r>`).
+- **Dynamic values** in any request cell, URL, template or expected value: `<guid>`, `<randomnumber>` (6 digits), `<randomnumber_8>` (8 digits), `<datum>` (`yyyy-MM-dd`) and `<datum:format>` with .NET formats.
+  Careful, as in the original: `mm` is minutes and `MM` is the month, so `yyyymmdd` gives year + minutes + day. A request cell gets its value once per row, so `<From_request_...>` returns exactly what was sent.
+- **Config sheet:** `header_<Name>` columns (`header_Accept`, `header_X-Correlation-Id`) become request headers (placeholders allowed, blank = not sent), `ignoreempty=true` leaves out JSON members whose value is empty after replacement
+  (empty strings and `{}`; `[]` stays), `expectedstatus` (`200`, or `200,201`) is the status that counts as success, `assert=false` skips the response checks of the step, `wait` is in **milliseconds**, `contenttype` accepts `json`, `xml`, `text`, `form`.
+- **Request sheet:** `dontrun` holds the step names that are not run for that row (`true`, `all` or `*` = no step).
+- **Response sheet:** `{eq}`, `{ne}`, `{contains}`, `{empty}`, `{notempty}`, ... and alternatives such as `{eq|empty}`. `true` and `True` are the same. `step.statusCode` is the HTTP status.
+- Not done: running the rows in parallel (this runner is sequential on purpose), `assertonlyresponse`, SQL, Browser and ActionManual steps.
+
 ## Where the results are
 
 In the instance folder: `History\` (one `.xlsx` per row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.
