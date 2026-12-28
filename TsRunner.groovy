@@ -279,6 +279,7 @@ Map readModel(File xlsx) {
                             verb: (v['verb'] ?: '').trim(), ctype: (v['contenttype'] ?: '').trim(), wait: wait, cfgText: cfgText, cfg: cfg, cfgError: cfgError,
                             stop: stopText in ['true', '1', 'yes', 'y'], timeout: timeout,
                             assertOn: !(lc(v['assert']) in ['false', '0', 'no', 'n']),
+                            ignoreEmpty: !(lc(v['ignoreempty']) in ['false', '0', 'no', 'n']),      // response sheet: blank expected cells are skipped (true) or checked as {empty} (false)
                             expectedStatus: (v['expectedstatus'] ?: '').trim().split('[,;\\s]+').findAll { it.matches('\\d{3}') }.collect { it as int },
                             hdrCols: config.headers.findAll { it.toLowerCase().startsWith('header_') && it.length() > 7 }.collectEntries { h -> [(h.substring(7)): (v[h] ?: '').trim()] }]
         }
@@ -1031,10 +1032,16 @@ List<Map> parseChecks(Map st, Map task) {
     Pattern bug = Pattern.compile('<bug:\\s*([^;>]*?)\\s*(?:;\\s*([^>]*))?>', Pattern.CASE_INSENSITIVE)
     st.model.assertCols.each { header ->
         String cell = task.respRow.v[header]
-        if (cell == null || cell.trim().isEmpty()) return
         Map hv = stripVerb(header)
         String ref = hv.rest
         int dot = ref.indexOf('.')
+        if (cell == null || cell.trim().isEmpty()) {
+            // ignoreempty=true (the default): a blank cell is no check; ignoreempty=false: the value must be empty
+            String owner = dot > 0 ? ref.substring(0, dot) : ref
+            Map stp = task.steps.find { it.name.equalsIgnoreCase(owner) }
+            if (stp == null || stp.ignoreEmpty) return
+            cell = '{empty}'
+        }
         String verb = hv.verb
         String expected = cell
         Matcher vm = Pattern.compile('^\\s*\\{([^}]*)\\}(.*)$', Pattern.DOTALL).matcher(cell)
