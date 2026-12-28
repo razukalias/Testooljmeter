@@ -686,6 +686,17 @@ String loadTemplateText(Map st, Map step) {
     return text.startsWith('﻿') ? text.substring(1) : text
 }
 
+// Content type: a short word from the workbook (json, xml, text, form ...) becomes a real media type
+String contentTypeFor(String c) {
+    String t = (c ?: '').trim()
+    if (!t) return ''
+    Map known = [json: 'application/json', xml: 'application/xml', text: 'text/plain', txt: 'text/plain', html: 'text/html',
+                 form: 'application/x-www-form-urlencoded', urlencoded: 'application/x-www-form-urlencoded', 'form-urlencoded': 'application/x-www-form-urlencoded',
+                 csv: 'text/csv', graphql: 'application/json', soap: 'text/xml']
+    String k = t.toLowerCase()
+    return known.containsKey(k) ? known[k] : t
+}
+
 String resolveText(Map st, Map task, String text) {
     if (text == null || text.isEmpty()) return ''
     Map vars = task.run.vars
@@ -1012,7 +1023,14 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
     Map headers = new TreeMap(String.CASE_INSENSITIVE_ORDER)
     def hdr = jget(step.cfg, 'headers')
     if (hdr instanceof Map) hdr.each { k, v -> headers[k.toString()] = resolveText(st, task, v?.toString()) }
-    String ctype = step.ctype ?: (jget(step.cfg, 'contentType')?.toString() ?: (body ? 'application/json' : ''))
+    String ctype = contentTypeFor(step.ctype ?: (jget(step.cfg, 'contentType')?.toString() ?: (body ? 'application/json' : '')))
+    // placeholders like _serie_ that no column of the request sheet matched: say so, with the columns that were found
+    if (body) {
+        Matcher um = Pattern.compile('(?<![A-Za-z0-9])_[A-Za-z][A-Za-z0-9.]*_(?![A-Za-z0-9])').matcher(body)
+        Set<String> left = new LinkedHashSet<String>()
+        while (um.find()) left << um.group()
+        if (left) note(st, 'WARN', "Placeholders not replaced in the request: ${left.join(', ')}. The request sheet row has the columns: ${task.reqRow.v.keySet().join(', ')}")
+    }
     if (ctype && body && !headers.containsKey('content-type')) headers['Content-Type'] = ctype
     long timeoutMs = (((step.timeout ?: DEFAULT_TIMEOUT_SECONDS).toString().toBigDecimal()) * 1000).longValue()
 
