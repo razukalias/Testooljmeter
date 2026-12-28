@@ -956,9 +956,13 @@ String runScriptTag(Map st, Map task, String body) {
         String k = part.substring(0, c).trim(), v = resolveText(st, task, part.substring(c + 1).trim())
         if (k.equalsIgnoreCase('template')) tpl = v else args[k] = v
     }
-    File f = resolveFile(st.instanceDir, st.root, tpl)
-    if (f == null && tpl.toLowerCase().endsWith('.csx')) f = resolveFile(st.instanceDir, st.root, tpl.substring(0, tpl.length() - 4) + '.groovy')
-    if (f == null) throw new IllegalStateException("<runscript>: the script '${tpl}' was not found in the Templates folder" + (tpl.toLowerCase().endsWith('.csx') ? " (a C# .csx script cannot run here: write it as '${tpl.substring(0, tpl.length() - 4)}.groovy')." : '.'))
+    boolean csx = tpl.toLowerCase().endsWith('.csx')
+    String groovyName = csx ? tpl.substring(0, tpl.length() - 4) + '.groovy' : tpl
+    File f = resolveFile(st.instanceDir, st.root, groovyName)               // for bfs.csx the Groovy version bfs.groovy is the one that runs
+    if (f == null) {
+        if (csx && resolveFile(st.instanceDir, st.root, tpl) != null) throw new IllegalStateException("<runscript>: '${tpl}' is a C# script and cannot run in JMeter. Create '${groovyName}' in the same folder with the same logic in Groovy (Runtime.Get(\"x\") works there; for example: def value = Runtime.Get(\"bfs\")?.toString() ?: ''  and  return value.startsWith('Ä20') ? value[3..-1] : value).")
+        throw new IllegalStateException("<runscript>: the script '${tpl}' was not found in the Templates folder.")
+    }
     String code = f.getText('UTF-8')
     if (code.startsWith('\uFEFF')) code = code.substring(1)
     code = code.replaceAll('\\bRuntime\\.(Text|Get|Set)\\(', 'TS.$1(')
