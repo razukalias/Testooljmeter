@@ -96,7 +96,7 @@ Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyx
 
 ## Where the results are
 
-In the instance folder: `History\` (one `.xlsx` per row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.
+In the instance folder: `History\<env>\passed\` and `History\<env>\failed\` (one `.xlsx` per row, by the result of the row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.
 Each history file's path is written to the JMeter log as it is created, and all of them are listed in the `TsRunner report` sample at the end.
 
 ## What the runner does

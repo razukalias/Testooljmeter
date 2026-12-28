@@ -1372,7 +1372,7 @@ void tsInit() {
         q.unknownRows.each { note(st, 'WARN', "Selected ${it} does not exist and is skipped.") }
         v.warnings.each { note(st, 'WARN', it) }
         note(st, 'INFO', "Run ${st.runId}: instance ${sel.instance}, environment ${sel.env}, ${st.queue.size()} row(s) in ${sel.tcs.size()} testcase(s)")
-        note(st, 'INFO', "History files go to ${new File(instanceDir, 'History')}")
+        note(st, 'INFO', "History files go to ${new File(instanceDir, 'History')}\\${st.env}\\passed or \\failed")
         if (!st.queue) throw new IllegalStateException('Nothing to run: the selection matches no data rows.')
         props.put('ts.state', st)
         props.put('ts.more', advance(st) ? 'true' : 'false')
@@ -1496,7 +1496,10 @@ void writeHistory(Map st, Map task) {
         writeSheet(wb, 'Response', ['runid', 'iteration', 'environment', 'testcaseindex', 'testcase', 'dataid', 'stepname', 'statuscode', 'elapsedms', 'result', 'message', 'response'], respRows)
         writeSheet(wb, 'Assertions', ['runid', 'environment', 'testcaseindex', 'dataid', 'stepname', 'check', 'verb', 'expected', 'actual', 'result', 'note'], checkRows)
         writeSheet(wb, 'ResolvedValues', ['runid', 'testcaseindex', 'testcase', 'dataid', 'iteration', 'environment', 'stepname', 'cell', 'value'], valueRows)
-        File out = new File(new File(st.instanceDir, 'History'), safeName("${st.instance}_${st.runId}_tc${task.tc}_${task.dataId}_${st.env}") + '.xlsx')
+        // History\<environment>\passed or failed (a row with any failed step is "failed")
+        File dir = new File(new File(new File(st.instanceDir, 'History'), safeName(st.env)), task.stats.failed > 0 ? 'failed' : 'passed')
+        dir.mkdirs()
+        File out = new File(dir, safeName("${st.instance}_${st.runId}_tc${task.tc}_${task.dataId}_${st.env}") + '.xlsx')
         out.withOutputStream { wb.write(it) }
         st.histFiles << out.path
         note(st, 'INFO', "History file: ${out.path}")
