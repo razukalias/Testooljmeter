@@ -278,7 +278,6 @@ Map readModel(File xlsx) {
                             enabled: !(enabledText in ['false', '0', 'no', 'n']), template: (v['templetsource'] ?: '').trim(), url: (v['targeturl'] ?: '').trim(),
                             verb: (v['verb'] ?: '').trim(), ctype: (v['contenttype'] ?: '').trim(), wait: wait, cfgText: cfgText, cfg: cfg, cfgError: cfgError,
                             stop: stopText in ['true', '1', 'yes', 'y'], timeout: timeout,
-                            ignoreEmpty: lc(v['ignoreempty']) in ['true', '1', 'yes', 'y'],
                             assertOn: !(lc(v['assert']) in ['false', '0', 'no', 'n']),
                             expectedStatus: (v['expectedstatus'] ?: '').trim().split('[,;\\s]+').findAll { it.matches('\\d{3}') }.collect { it as int },
                             hdrCols: config.headers.findAll { it.toLowerCase().startsWith('header_') && it.length() > 7 }.collectEntries { h -> [(h.substring(7)): (v[h] ?: '').trim()] }]
@@ -1200,9 +1199,13 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
     }
     String text = resolveText(st, task, rawText)
     String body = text
-    if (step.ignoreEmpty && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
+    // like the original tool: empty members are always left out of a JSON request body (the ignoreempty column is about the response / assert side)
+    if (text.trim().startsWith('{') || text.trim().startsWith('[')) {
         def tree = parseJson(text)
+        // an unquoted placeholder without a value ("isPrimary": _isPrimary_  ->  "isPrimary": ) is an empty value, not a syntax error
+        if (tree == null) tree = parseJson(text.replaceAll(':\\s*(?=[,}\\]])', ': null'))
         if (tree != null) body = prettyJson(pruneEmpty(tree), 0)
+        else if (!graphql) note(st, 'WARN', "ignoreempty: the request body of '${step.name}' is not valid JSON after the placeholders were replaced, so empty values were NOT removed.")
     }
     if (graphql) {
         if (text.trim().startsWith('{') && text.contains('"query"')) body = text
