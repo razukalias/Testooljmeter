@@ -862,7 +862,7 @@ String resolveText(Map st, Map task, String text) {
     while (m.find()) {
         String rep
         if (m.group(1) != null) rep = fromToken(st, task, m.group(1).toLowerCase(), m.group(2))
-        else if (m.group(3) != null) rep = stringify(new GroovyShell(scriptBinding(st, task)).evaluate(m.group(3)))
+        else if (m.group(3) != null) rep = runScriptTag(st, task, m.group(3))
         else if (m.group(4) != null) rep = varText(task, m.group(4).trim())
         else if (m.group(5) != null) rep = envSetting(st, m.group(5))
         else if (m.group(6) != null) rep = varText(task, m.group(6))
@@ -932,6 +932,43 @@ String fromToken(Map st, Map task, String kind, String body) {
     Map hit = readResp(resp, path)
     if (!hit.found) throw new IllegalStateException("<From_response_${body}>: the response of '${stepName}' has no value at '${path}'.")
     return stringify(hit.value)
+}
+
+// <runscript(code)> runs Groovy code; <runscript(template:bfs.groovy, bfs:<From_request_createcase.bfsarendenummer_r>, other:text)> runs the script file
+// from the Templates folder and gives it the named values: TS.Get("bfs") (or Runtime.Get("bfs")) and the plain variable bfs. The result is what the script returns.
+// A name ending in .csx is looked up as .groovy (a C# script cannot run here).
+String runScriptTag(Map st, Map task, String body) {
+    String b = body.trim()
+    if (!(b =~ /(?i)^template\s*:/)) return stringify(new GroovyShell(scriptBinding(st, task)).evaluate(body))
+    List<String> parts = []
+    StringBuilder cur = new StringBuilder()
+    int depth = 0
+    b.each { String ch ->
+        if (ch == '<') depth++ else if (ch == '>' && depth > 0) depth--
+        if (ch == ',' && depth == 0) { parts << cur.toString(); cur.setLength(0) } else cur.append(ch)
+    }
+    parts << cur.toString()
+    String tpl = null
+    Map args = new TreeMap(String.CASE_INSENSITIVE_ORDER)
+    parts.each { String part ->
+        int c = part.indexOf(':')
+        if (c <= 0) return
+        String k = part.substring(0, c).trim(), v = resolveText(st, task, part.substring(c + 1).trim())
+        if (k.equalsIgnoreCase('template')) tpl = v else args[k] = v
+    }
+    File f = resolveFile(st.instanceDir, st.root, tpl)
+    if (f == null && tpl.toLowerCase().endsWith('.csx')) f = resolveFile(st.instanceDir, st.root, tpl.substring(0, tpl.length() - 4) + '.groovy')
+    if (f == null) throw new IllegalStateException("<runscript>: the script '${tpl}' was not found in the Templates folder" + (tpl.toLowerCase().endsWith('.csx') ? " (a C# .csx script cannot run here: write it as '${tpl.substring(0, tpl.length() - 4)}.groovy')." : '.'))
+    String code = f.getText('UTF-8')
+    if (code.startsWith('\uFEFF')) code = code.substring(1)
+    code = code.replaceAll('\\bRuntime\\.(Text|Get|Set)\\(', 'TS.$1(')
+    Binding bind = scriptBinding(st, task)
+    Map vars = task.run.vars
+    bind.setVariable('TS', [Text: { String n -> (args.containsKey(n) ? args[n] : (vars[n] ?: '')).toString() },
+                            Get: { String n -> args.containsKey(n) ? args[n] : vars[n] },
+                            Set: { String n, Object v -> vars[n] = v?.toString() }])
+    args.each { k, v -> bind.setVariable(k.toString(), v) }
+    return stringify(new GroovyShell(bind).evaluate(code))
 }
 
 Binding scriptBinding(Map st, Map task) {

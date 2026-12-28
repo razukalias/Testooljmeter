@@ -92,6 +92,8 @@ Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyx
 - **Request sheet:** `dontrun` holds the step names that are not run for that row (`true`, `all` or `*` = no step).
 - **Response sheet:** `{eq}`, `{ne}`, `{contains}`, `{empty}`, `{notempty}`, ... and alternatives such as `{eq|empty}`. `true` and `True` are the same. `step.statusCode` is the HTTP status.
 - **CaseQL steps:** the response is changed like in the original tool: `forms:[{fields:[{name,value}]}]` becomes `forms:{name:"value"}`, so a check on `step.data.cases[0].forms.registreringsnummer` works (the history file and the log show the changed response).
+- **`<runscript(...)>`** in any cell: `<runscript(code)>` runs Groovy code; `<runscript(template:bfs.groovy, bfs:<From_request_createcase.bfsarendenummer_r>)>` runs the script file from `Templates\` with the named values
+  (`Runtime.Get("bfs")` or `TS.Get("bfs")`, or just the variable `bfs`). The result of the script (`return ...`) replaces the tag. A `.csx` name is looked up as `.groovy`; the script itself must be Groovy, not C#.
 - Not done: running the rows in parallel (this runner is sequential on purpose), `assertonlyresponse`, SQL, Browser and ActionManual steps.
 
 ## Where the results are
