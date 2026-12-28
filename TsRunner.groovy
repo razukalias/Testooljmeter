@@ -763,6 +763,33 @@ String prettyJson(def node, int level) {
 }
 String jsonText(def v) { return new groovy.json.JsonGenerator.Options().disableUnicodeEscaping().build().toJson(v) }
 
+// "forms": [ { "fields": [ {name, value}, ... ] } ]  ->  "forms": { name: "value", ... }   (values become text, null stays null; other members of a form are kept)
+def flattenFormsNode(def v) {
+    if (v instanceof Map) {
+        Map out = new LinkedHashMap()
+        v.each { k, val ->
+            if (k.toString().equalsIgnoreCase('forms') && val instanceof List) {
+                Map flat = new LinkedHashMap()
+                boolean found = false
+                val.each { form ->
+                    if (!(form instanceof Map) || !(form['fields'] instanceof List)) return
+                    found = true
+                    form['fields'].each { f ->
+                        if (!(f instanceof Map) || f['name'] == null) return
+                        String n = f['name'].toString()
+                        if (n.trim()) flat[n] = f['value'] == null ? null : f['value'].toString()
+                    }
+                    form.each { fk, fv -> if (!fk.toString().equalsIgnoreCase('fields')) flat[fk] = flattenFormsNode(fv) }
+                }
+                out[k] = found ? flat : flattenFormsNode(val)
+            } else out[k] = flattenFormsNode(val)
+        }
+        return out
+    }
+    if (v instanceof List) return v.collect { flattenFormsNode(it) }
+    return v
+}
+
 boolean emptyJson(def v) { return v == null || (v instanceof CharSequence && v.toString().isEmpty()) || (v instanceof Map && v.isEmpty()) }
 
 // true while there is a step left to run; closes finished rows (history file) on the way
@@ -1202,6 +1229,11 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
         }
         resp.elapsed = System.currentTimeMillis() - t0
         r.status = resp.status
+        // CaseQL step: like the original tool, "forms":[{"fields":[{"name":..,"value":..}]}] becomes "forms":{"name":"value", ...}
+        if (step.type == 'caseql' && resp.body && resp.body.contains('"forms"')) {
+            def tree = parseJson(resp.body)
+            if (tree != null) resp.body = jsonText(flattenFormsNode(tree))
+        }
         r.response = resp.body
     } catch (java.io.IOException e) {
         resp.elapsed = System.currentTimeMillis() - t0

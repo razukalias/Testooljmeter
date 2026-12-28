@@ -91,6 +91,7 @@ Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyx
   (empty strings and `{}`; `[]` stays), `expectedstatus` (`200`, or `200,201`) is the status that counts as success, `assert=false` skips the response checks of the step, `wait` is in **milliseconds**, `contenttype` accepts `json`, `xml`, `text`, `form`.
 - **Request sheet:** `dontrun` holds the step names that are not run for that row (`true`, `all` or `*` = no step).
 - **Response sheet:** `{eq}`, `{ne}`, `{contains}`, `{empty}`, `{notempty}`, ... and alternatives such as `{eq|empty}`. `true` and `True` are the same. `step.statusCode` is the HTTP status.
+- **CaseQL steps:** the response is changed like in the original tool: `forms:[{fields:[{name,value}]}]` becomes `forms:{name:"value"}`, so a check on `step.data.cases[0].forms.registreringsnummer` works (the history file and the log show the changed response).
 - Not done: running the rows in parallel (this runner is sequential on purpose), `assertonlyresponse`, SQL, Browser and ActionManual steps.
 
 ## Where the results are
