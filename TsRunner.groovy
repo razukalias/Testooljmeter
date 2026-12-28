@@ -57,7 +57,7 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook
 
 // ---------------------------------------------------------------- ASSUMPTIONS (one place to change)
 @Field final Set<String> RESERVED_COLS = ['runid', 'iteration', 'environment', 'testcaseindex', 'testcase', 'dataid', 'stepname', 'extractvariable'] as Set
-@Field final Set<String> UNSUPPORTED_TYPES = ['sql', 'caseql', 'browser', 'actionmanual', 'wcf', 'soap'] as Set
+@Field final Set<String> UNSUPPORTED_TYPES = ['sql', 'browser', 'actionmanual', 'wcf', 'soap'] as Set
 @Field final int DEFAULT_TIMEOUT_SECONDS = 60
 @Field final int CELL_LIMIT = 32000
 @Field final String SECRET_KEYS = 'password|passwd|secret|token|authorization|apikey|api-key|x-api-key|cookie'
@@ -317,9 +317,9 @@ Map validateModel(Map model, File instanceDir, File root) {
             if (!seenSteps.add(key)) errors << "Testcase ${tc}: step name '${s.name}' is used twice (config row ${s.rowNum})."
             if (s.cfgError) errors << "Step '${s.name}' (config row ${s.rowNum}): ${s.cfgError}."
             if (s.enabled && UNSUPPORTED_TYPES.contains(s.type)) warnings << "Step '${s.name}' is type ${s.typeRaw}: the JMeter runner cannot run it, it will fail."
-            else if (s.enabled && !(s.type in ['http', 'graphql', 'file', 'script', 'groovy'])) warnings << "Step '${s.name}': unknown step type '${s.typeRaw}', it will fail."
+            else if (s.enabled && !(s.type in ['http', 'graphql', 'caseql', 'file', 'script', 'groovy'])) warnings << "Step '${s.name}': unknown step type '${s.typeRaw}', it will fail."
             if (s.enabled && s.template && !resolveFile(instanceDir, root, s.template)) errors << "Step '${s.name}' (config row ${s.rowNum}): template '${s.template}' was not found."
-            if (s.enabled && s.type in ['http', 'graphql'] && !s.url) warnings << "Step '${s.name}' (config row ${s.rowNum}) has no targeturl."
+            if (s.enabled && s.type in ['http', 'graphql', 'caseql'] && !s.url) warnings << "Step '${s.name}' (config row ${s.rowNum}) has no targeturl."
         }
     }
     Set<String> seenRows = [] as Set
@@ -691,22 +691,50 @@ String resolveText(Map st, Map task, String text) {
     Map vars = task.run.vars
     List<String> names = vars.keySet().collect { it.toString() }.findAll { !it.isEmpty() }.sort { -it.length() }
     String alt = names.collect { Pattern.quote(it) }.join('|')
-    String rx = '<From_(response|request)_([^<>]+)>|<runscript\\((.*?)\\)>' + (alt ? "|_(${alt})_" : '')
+    // {env} / {environment} and {<setting of the environment in appsettings.json>}, e.g. https://api-{env}.example.com/...
+    List<String> curly = (['env', 'environment'] + st.envVars.keySet().collect { it.toString() }).findAll { !it.isEmpty() }.unique().sort { -it.length() }
+    String curlyAlt = curly.collect { Pattern.quote(it) }.join('|')
+    // groups: 1,2 = <From_..>   3 = <runscript(..)>   4 = _*column*_   5 = {env}   6 = _column_
+    String rx = '<From_(response|request)_([^<>]+)>|<runscript\\((.*?)\\)>|_\\*([^*<>]+?)\\*_|\\{(' + curlyAlt + ')\\}' + (alt ? "|_(${alt})_" : '')
     Matcher m = Pattern.compile(rx, Pattern.CASE_INSENSITIVE | Pattern.DOTALL).matcher(text)
     StringBuffer sb = new StringBuffer()
     while (m.find()) {
         String rep
         if (m.group(1) != null) rep = fromToken(st, task, m.group(1).toLowerCase(), m.group(2))
         else if (m.group(3) != null) rep = stringify(new GroovyShell(scriptBinding(st, task)).evaluate(m.group(3)))
-        else rep = (vars[m.group(4)] ?: '').toString()
+        else if (m.group(4) != null) rep = (vars[m.group(4).trim()] ?: '').toString()
+        else if (m.group(5) != null) rep = envSetting(st, m.group(5))
+        else rep = (vars[m.group(6)] ?: '').toString()
         m.appendReplacement(sb, Matcher.quoteReplacement(rep ?: ''))
     }
     m.appendTail(sb)
     return sb.toString()
 }
 
+String envSetting(Map st, String name) {
+    if (name.equalsIgnoreCase('env') || name.equalsIgnoreCase('environment')) return st.env
+    return (st.envVars[name] ?: '').toString()
+}
+
+// "_*column*_" alone in a JSON string of GraphQL/CaseQL variables gives the typed value (numbers stay numbers, true/false, objects, lists)
+def typedValue(String raw) {
+    String t = raw == null ? '' : raw.trim()
+    if (t.isEmpty()) return ''
+    if (t.matches('-?\\d+')) { try { return Long.valueOf(t) } catch (NumberFormatException ignore) { return new BigInteger(t) } }
+    if (t.matches('-?\\d+\\.\\d+')) return new BigDecimal(t)
+    if (t == 'true' || t == 'false') return t == 'true'
+    if (t == 'null') return null
+    if (t.startsWith('{') || t.startsWith('[')) { try { return parseJson(t) } catch (Throwable ignore) { } }
+    return raw
+}
+
 def resolveDeep(Map st, Map task, def node) {
-    if (node instanceof CharSequence) return resolveText(st, task, node.toString())
+    if (node instanceof CharSequence) {
+        String str = node.toString()
+        java.util.regex.Matcher tm = Pattern.compile('^\\s*_\\*([^*<>]+?)\\*_\\s*$').matcher(str)
+        if (tm.matches()) return typedValue((task.run.vars[tm.group(1).trim()] ?: '').toString())
+        return resolveText(st, task, str)
+    }
     if (node instanceof Map) { Map o = new LinkedHashMap(); node.each { k, v -> o[k] = resolveDeep(st, task, v) }; return o }
     if (node instanceof Collection) return node.collect { resolveDeep(st, task, it) }
     return node
@@ -934,9 +962,20 @@ javax.net.ssl.SSLContext trustAllContext() {
 void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
     String url = resolveText(st, task, step.url)
     if (!url) throw new IllegalStateException('The step has no targeturl.')
-    String base = st.envVars['baseurl'] ?: st.envVars['url'] ?: ''
+    String base = resolveText(st, task, st.envVars['baseurl'] ?: st.envVars['url'] ?: '')
     if (url.startsWith('/') && base) url = (base.endsWith('/') ? base.substring(0, base.length() - 1) : base) + url
-    String text = resolveText(st, task, loadTemplateText(st, step))
+    String rawText = loadTemplateText(st, step)
+    if (graphql && !rawText) {
+        // no template and no inline text: a query file named in stepconfig
+        def qf = jget(step.cfg, 'queryfile') ?: jget(step.cfg, 'query_file') ?: jget(step.cfg, 'file') ?: jget(step.cfg, 'path')
+        def qi = jget(step.cfg, 'query')
+        if (qf) {
+            File f = resolveFile(st.instanceDir, st.root, resolveText(st, task, qf.toString()))
+            if (f == null) throw new IllegalStateException("Query file '${qf}' was not found (looked in the instance folder, its Templates folder and the root).")
+            rawText = f.getText('UTF-8')
+        } else if (qi instanceof CharSequence) rawText = qi.toString()
+    }
+    String text = resolveText(st, task, rawText)
     String body = text
     if (graphql) {
         if (text.trim().startsWith('{') && text.contains('"query"')) body = text
@@ -945,8 +984,10 @@ void runHttp(Map st, Map task, Map step, Map r, boolean graphql) {
             def op = jget(step.cfg, 'operationName')
             if (op) payload.operationName = resolveText(st, task, op.toString())
             def gv = jget(step.cfg, 'variables')
-            if (gv instanceof CharSequence) gv = parseJson(resolveText(st, task, gv.toString()))
-            else if (gv != null) gv = resolveDeep(st, task, gv)
+            if (gv instanceof CharSequence) {
+                // parse first, so that "_*column*_" can give a number; fall back to text replacement when the JSON only becomes valid afterwards
+                try { gv = resolveDeep(st, task, parseJson(gv.toString())) } catch (Throwable ignore) { gv = parseJson(resolveText(st, task, gv.toString())) }
+            } else if (gv != null) gv = resolveDeep(st, task, gv)
             if (gv) payload.variables = gv
             body = JsonOutput.toJson(payload)
         }
@@ -1070,7 +1111,7 @@ Map executeStep(Map st, Map task, Map step) {
         if (step.wait > 0) Thread.sleep(step.wait as long)
         switch (step.type) {
             case 'http': runHttp(st, task, step, r, false); break
-            case 'graphql': runHttp(st, task, step, r, true); break
+            case 'graphql': case 'caseql': runHttp(st, task, step, r, true); break
             case 'file': runFile(st, task, step, r); break
             case 'script': case 'groovy': runScript(st, task, step, r); break
             default: throw new IllegalStateException("Step type '${step.typeRaw}' is not supported by the JMeter runner (HTTP, GraphQL, File and Script are).")

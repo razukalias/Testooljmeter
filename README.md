@@ -56,15 +56,15 @@ jmeter -n -t TsRunner.jmx -l results.jtl -Jts.root=C:\TsTesttool-cluad -Jts.inst
 2. Open `TsRunner.jmx` in JMeter and press Start. The window already points at `example\`. Pick instance **HttpVerbs**, any environment, **Run**.
    Or: `jmeter -n -t TsRunner.jmx -l results.jtl -Jts.instance=HttpVerbs -Jts.env=t`
 
-The workbook has 6 testcases (37 samples in total, all expected to pass):
+The workbook has 6 testcases (40 samples in total, all expected to pass):
 
 | Testcase | Verbs and features |
 |---|---|
 | 1 CRUD flow (2 rows) | POST create, GET, PUT, PATCH, DELETE, then GET gives 404. The new id is carried on with `<From_response_Create.id_r>` |
-| 2 Read variants | GET with a query string, HEAD, OPTIONS, a custom request header, a custom verb (PURGE) |
+| 2 Read variants | GET with a query string, HEAD, OPTIONS, a custom request header, a custom verb (PURGE), `{env}` in a URL |
 | 3 Login and token | POST login, then GET with `Bearer <From_response_Login.token_r>`; without the token it must answer 401 |
 | 4 Status and body types | status codes 404, 418, 503 as expected results, a form body, a 300 ms delay |
-| 5 GraphQL (2 rows) | the template becomes the GraphQL body |
+| 5 GraphQL and CaseQL (2 rows) | the template becomes the GraphQL body; a CaseQL step with typed variables |
 | 6 File and script (2 rows) | File write and read, a Groovy step |
 
 The mock server's routes are listed at the top of `mockserver\main.go`. `POST /api/reset` puts its items back.
@@ -78,10 +78,13 @@ Each history file's path is written to the JMeter log as it is created, and all 
 
 ## What the runner does
 
-- **Steps**: HTTP, GraphQL, File, Script (Groovy). SQL, CaseQL, Browser, ActionManual and the like fail with a clear message (and a warning at validation).
+- **Steps**: HTTP, GraphQL, CaseQL (sent like GraphQL), File, Script (Groovy). SQL, Browser, ActionManual and the like fail with a clear message (and a warning at validation).
 - **HTTP**: `targeturl` (a path starting with `/` gets the environment's `BaseUrl`), `verb`, `contenttype`, the template as the body, `wait` (ms) before the step.
   `stepconfig` JSON: `headers` (object), `timeout` (seconds, default 60). A timeout fails the step and the run goes on with the next one.
-- **GraphQL**: the template is the query; the body becomes `{"query": ..., "variables": ..., "operationName": ...}` from `stepconfig` (`variables`, `operationName`).
+- **`{env}`** in a `targeturl` (or anywhere in a step) becomes the selected environment, e.g. `https://api-{env}.example.com/x` gives `api-pt.example.com`.
+  `{BaseUrl}` or any other setting of the environment in `appsettings.json` works the same way.
+- **GraphQL / CaseQL**: the query is the template, or `inline`/`query`/`queryfile` in `stepconfig`. In `variables`, a value that is only `"_*column*_"` keeps its type (a number stays a number).
+  The template is the query; the body becomes `{"query": ..., "variables": ..., "operationName": ...}` from `stepconfig` (`variables`, `operationName`).
 - **File** (`stepconfig`): `action` = write, append, read, exists, delete, mkdir, copy, move; `path`, `target`. Paths are relative to the instance folder.
 - **Script**: Groovy from `stepconfig` `inline` or the template. `_column_` and `TS.Text("column")` read a request column; `vars`, `responses`, `env` are available.
   A C#-style `Runtime.Text("x")` is rewritten. Code that is still C# fails with "not valid Groovy".
