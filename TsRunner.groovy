@@ -650,6 +650,7 @@ void beginTask(Map st, Map task) {
     Map v = new TreeMap(String.CASE_INSENSITIVE_ORDER)
     st.envVars.each { k, val -> v[k] = val }
     v['env'] = st.env
+    v['environment'] = st.env                  // Runtime.Get("environment") in a script, _environment_ in a template
     task.skippedSteps = 0
     task.run = [vars: v, responses: new TreeMap(String.CASE_INSENSITIVE_ORDER), client: null, cells: new TreeMap(String.CASE_INSENSITIVE_ORDER),
                 resolving: new HashSet<String>(), scoped: new ArrayList<String>(), errors: new TreeMap(String.CASE_INSENSITIVE_ORDER), curStep: '']
