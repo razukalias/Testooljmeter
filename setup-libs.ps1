@@ -23,8 +23,8 @@ $jars = @(
     @('com/github/virtuald/curvesapi/1.08',             'curvesapi-1.08.jar'),
     # Windows integrated authentication (Negotiate / NTLM / Kerberos with the logged-on user)
     @('org/apache/httpcomponents/httpclient-win/4.5.14', 'httpclient-win-4.5.14.jar'),
-    @('net/java/dev/jna/jna/5.13.0',                    'jna-5.13.0.jar'),
-    @('net/java/dev/jna/jna-platform/5.13.0',           'jna-platform-5.13.0.jar')
+    @('net/java/dev/jna/jna/4.5.2',                    'jna-4.5.2.jar'),
+    @('net/java/dev/jna/jna-platform/4.5.2',           'jna-platform-4.5.2.jar')
 )
 
 foreach ($jar in $jars) {
