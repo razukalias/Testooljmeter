@@ -11,7 +11,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 LIBDIR="${LIBDIR:?set LIBDIR to a folder with the groovy and poi jars}"
-INST="$HERE/test/fixture/Instances/Demo"
+INST="$HERE/test/fixture/Suites/Demo"
 clean() { rm -rf "$INST/History" "$INST/Logs" "$INST/Results" "$INST"/Files/*.txt "$HERE/ts-last-selection.properties"; }
 
 python3 "$HERE/test/make_fixture.py"
@@ -32,6 +32,6 @@ if [ -n "${JMETER:-}" ]; then
   echo "== TsRunner.jmx in JMeter (non-GUI)"; clean
   "$JMETER" -n -t "$HERE/TsRunner.jmx" -l /tmp/tsrunner.jtl -j /tmp/tsrunner-jmeter.log -Jts.gui=false \
     -Jts.root="$HERE/test/fixture" -Jts.instance=Demo -Jts.env=t 2>&1 | grep -E "summary =|end of run"
-  echo "history files: $(ls "$INST/History" | wc -l) (expected 6)"
+  echo "history files: $(find "$INST/History" -name "*.xlsx" | wc -l) (expected 6)"
 fi
 clean

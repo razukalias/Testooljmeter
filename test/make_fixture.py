@@ -6,7 +6,7 @@ from pathlib import Path
 import openpyxl
 
 ROOT = Path(__file__).resolve().parent / "fixture"
-INST = ROOT / "Instances" / "Demo"
+INST = ROOT / "Suites" / "Demo"
 (INST / "Templates").mkdir(parents=True, exist_ok=True)
 (INST / "Queries").mkdir(parents=True, exist_ok=True)
 (INST / "Files").mkdir(parents=True, exist_ok=True)
@@ -62,5 +62,5 @@ response.append([2, "FileAndScript", "1", "", "", "", "", "", "", "", "", "hello
 response.append([2, "FileAndScript", "2", "", "", "", "", "", "", "", "", "hello Bo", 8, "", "", "", ""])
 response.append([3, "StopOnFailure", "x", "", "", "", "", "", "", "", "", "", "", "wrong", "", "", ""])
 response.append([4, "Timeout", "y", "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
-wb.save(INST / "Demo.xlsx")
+wb.save(INST / "workbook.xlsx")
 print("fixture written to", ROOT)

@@ -7,7 +7,7 @@ import openpyxl
 from openpyxl.styles import Font
 
 ROOT = Path(__file__).resolve().parent.parent / "example"
-INST = ROOT / "Instances" / "HttpVerbs"
+INST = ROOT / "Suites" / "HttpVerbs"
 (INST / "Templates").mkdir(parents=True, exist_ok=True)
 (INST / "Queries").mkdir(parents=True, exist_ok=True)
 
@@ -129,5 +129,5 @@ for ws in wb.worksheets:
     ws.freeze_panes = "A2"
     for col in ws.columns:
         ws.column_dimensions[col[0].column_letter].width = min(48, max(10, max(len(str(x.value or "")) for x in col) + 2))
-wb.save(INST / "HttpVerbs.xlsx")
+wb.save(INST / "workbook.xlsx")
 print("example written to", ROOT)

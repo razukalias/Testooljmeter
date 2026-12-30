@@ -22,10 +22,10 @@ JMeter as its own sample, with its own name, status code and time (View Results 
 
 Open `TsRunner.jmx`, press Start. A window opens:
 
-- **Folder**: the TsTesttool folder (the one with `appsettings.json` and `Instances\`). It is found automatically when it is next to, or above, the
+- **Folder**: the TsTesttool folder (the one with `appsettings.json` and `Suites\`). It is found automatically when it is next to, or above, the
   folder of this plan (or is the `example` folder of this repo); otherwise Browse.
 - **Environment**: the names under `Environments` in `appsettings.json` (`u`, `t`, `pt` if there are none). One per run.
-- **Instance**: every folder in `Instances\` that has a workbook.
+- **Instance**: every folder in `Suites\` that has a workbook.
 - **Testcases** and **Rows**: everything in the workbook; untick what you do not want. A row is only used when its testcase is ticked.
 - **Validate** checks the workbook, templates and response rows. **Run** validates first and does not start a broken run. **Cancel** stops the test.
 
@@ -98,7 +98,7 @@ Rebuild the workbook: `python tools/make_example.py` (needs `pip install openpyx
 
 ## Where the results are
 
-In the instance folder: `History\<env>\passed\` and `History\<env>\failed\` (one `.xlsx` per row, by the result of the row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.
+In the suite folder: `History\<env>\passed\` and `History\<env>\failed\` (one `.xlsx` per row, by the result of the row: Config, Request, Response, Assertions, ResolvedValues), `Logs\<run>.log`, `Results\<run>-summary.txt`.
 Each history file's path is written to the JMeter log as it is created, and all of them are listed in the `TsRunner report` sample at the end.
 
 ## What the runner does

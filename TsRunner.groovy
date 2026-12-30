@@ -152,7 +152,13 @@ File findRoot(String hint) {
     if (hint) candidates << new File(hint)
     File d = baseDir()
     for (int i = 0; i < 5 && d != null; i++, d = d.parentFile) { candidates << d; candidates << new File(d, 'TsTesttool-cluad'); candidates << new File(d, 'example') }
-    return candidates.find { it.isDirectory() && new File(it, 'Instances').isDirectory() }
+    return candidates.find { it.isDirectory() && suitesDir(it) != null }
+}
+
+// The folder with the test suites: 'Suites' (new name), or 'Instances' (old name).
+File suitesDir(File root) {
+    for (String n : ['Suites', 'Instances']) { File d = new File(root, n); if (d.isDirectory()) return d }
+    return null
 }
 
 Map loadApp(File root) {
@@ -188,8 +194,8 @@ Map envVariables(Map app, String env) {
 }
 
 List<String> listInstances(File root) {
-    File dir = new File(root, 'Instances')
-    if (!dir.isDirectory()) return []
+    File dir = suitesDir(root)
+    if (dir == null) return []
     return dir.listFiles().findAll { it.isDirectory() && findWorkbook(it) != null }.collect { it.name }.sort { it.toLowerCase() }
 }
 
@@ -197,7 +203,7 @@ File findWorkbook(File instanceDir) {
     List<File> all = (instanceDir.listFiles() ?: [] as File[]).findAll {
         it.isFile() && it.name.toLowerCase().endsWith('.xlsx') && !it.name.startsWith('~$') && !it.name.toLowerCase().contains('.backup.')
     }.sort { it.name.toLowerCase() }
-    return all.find { it.name.equalsIgnoreCase(instanceDir.name + '.xlsx') } ?: (all ? all[0] : null)
+    return all.find { it.name.equalsIgnoreCase('workbook.xlsx') } ?: all.find { it.name.equalsIgnoreCase(instanceDir.name + '.xlsx') } ?: (all ? all[0] : null)
 }
 
 String cellText(def cell, DataFormatter fmt, def evaluator) {
@@ -415,13 +421,13 @@ List<String> parseTestcaseList(String spec, Collection<String> available) {
 Map selectionFromProps(Map last) {
     String hint = P('ts.root', last.root ?: '')
     File root = findRoot(hint)
-    if (root == null) throw new IllegalStateException("Cannot find the TsTesttool folder (the one with Instances\\). Set -Jts.root=<folder>.")
+    if (root == null) throw new IllegalStateException("Cannot find the TsTesttool folder (the one with the Suites folder). Set -Jts.root=<folder>.")
     List<String> instances = listInstances(root)
     String instance = P('ts.instance', instances.size() == 1 ? instances[0] : '')
     if (!instance) throw new IllegalStateException("Set -Jts.instance=<name>. Instances: ${instances.join(', ')}")
     String env = P('ts.env', '')
     if (!env) throw new IllegalStateException("Set -Jts.env=<environment>. Environments: ${loadApp(root).envs*.name.join(', ')}")
-    File dir = new File(new File(root, 'Instances'), instance)
+    File dir = new File(suitesDir(root) ?: new File(root, 'Suites'), instance)
     File xlsx = dir.isDirectory() ? findWorkbook(dir) : null
     if (xlsx == null) throw new IllegalStateException("Instance '${instance}' has no workbook in ${dir}.")
     Map model = readModel(xlsx)
@@ -517,7 +523,7 @@ Map buildAndShowDialog(Map last) {
         File root = new File(rootField.getText().trim())
         if (inst) {
             try {
-                File dir = new File(new File(root, 'Instances'), inst)
+                File dir = new File(suitesDir(root) ?: new File(root, 'Suites'), inst)
                 model = readModel(findWorkbook(dir))
                 Map v = validateModel(model, dir, root)
                 showStatus(v.errors, v.warnings, "Workbook loaded: ${model.testcases.size()} testcases, ${model.requestRows.size()} data rows.")
@@ -530,7 +536,7 @@ Map buildAndShowDialog(Map last) {
         busy = true
         File root = new File(rootField.getText().trim())
         envCombo.removeAllItems(); instCombo.removeAllItems()
-        if (new File(root, 'Instances').isDirectory()) {
+        if (suitesDir(root) != null) {
             app = loadApp(root)
             app.envs.each { envCombo.addItem(it.name) }
             listInstances(root).each { instCombo.addItem(it) }
@@ -539,7 +545,7 @@ Map buildAndShowDialog(Map last) {
             if (app.warning) showStatus([], [app.warning], '')
         } else {
             app = null
-            showStatus(["No Instances folder in ${root}. Browse to the TsTesttool folder.".toString()], [], '')
+            showStatus(["No Suites folder in ${root}. Browse to the TsTesttool folder.".toString()], [], '')
         }
         busy = false
         reloadModel()
@@ -562,7 +568,7 @@ Map buildAndShowDialog(Map last) {
         if (model == null) errors << 'No workbook is loaded.'
         else {
             File root = new File(sel.root)
-            Map v = validateModel(model, new File(new File(root, 'Instances'), sel.instance), root)
+            Map v = validateModel(model, new File(suitesDir(root) ?: new File(root, 'Suites'), sel.instance), root)
             errors.addAll(v.errors); warnings.addAll(v.warnings)
             if (!sel.env) errors << 'Choose an environment.'
             if (!sel.tcs) errors << 'Tick at least one testcase.'
@@ -1408,7 +1414,7 @@ void tsInit() {
             return
         }
         File root = new File(sel.root)
-        File instanceDir = new File(new File(root, 'Instances'), sel.instance)
+        File instanceDir = new File(suitesDir(root) ?: new File(root, 'Suites'), sel.instance)
         File xlsx = findWorkbook(instanceDir)
         if (xlsx == null) throw new IllegalStateException("No workbook in ${instanceDir}")
         Map app = loadApp(root)

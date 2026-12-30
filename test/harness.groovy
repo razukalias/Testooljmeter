@@ -83,8 +83,9 @@ if (!samples.find { it.label.endsWith('a / ListItems') }?.msg?.contains('known b
 def create = samples.find { it.label.endsWith('a / Create') }
 if (create?.samplerData?.contains('Bearer abc')) problems << 'the Authorization header was not masked in the sampler data'
 if (!create?.data?.contains('"x-test": "Oslo"')) problems << 'the header X-Test: _city_ did not reach the server resolved'
-File hist = new File(root, 'Instances/Demo/History')
-int histCount = hist.listFiles()?.count { it.name.endsWith('.xlsx') } ?: 0
+File hist = new File(root, 'Suites/Demo/History')
+int histCount = 0
+hist.eachFileRecurse(groovy.io.FileType.FILES) { if (it.name.endsWith('.xlsx')) histCount++ }
 if (histCount != 6) problems << "expected 6 history files, found ${histCount}"
 println()
 if (problems) { println "PROBLEMS (${problems.size()}):"; problems.each { println ' - ' + it }; System.exit(1) }
