@@ -25,6 +25,8 @@ java -Dts.test.home="$HERE" -cp "$LIBDIR/*" groovy.ui.GroovyMain "$HERE/test/har
 if command -v xvfb-run >/dev/null 2>&1 || [ -n "${DISPLAY:-}" ]; then
   RUN=""; command -v xvfb-run >/dev/null 2>&1 && RUN="xvfb-run -a"
   echo "== selection window (run)";    clean; $RUN java -Dts.test.home="$HERE" -cp "$LIBDIR/*" groovy.ui.GroovyMain "$HERE/test/dialog_test.groovy" run    2>&1 | grep -E "^(QUEUE|INIT|DRIVER: status)"
+  echo "== config tab (edit, add, delete, save, open buttons)"; clean; python3 "$HERE/test/make_fixture.py" >/dev/null; $RUN java -Dts.test.home="$HERE" -cp "$LIBDIR/*" groovy.ui.GroovyMain "$HERE/test/dialog_config_test.groovy" 2>&1 | grep -E "^DRIVER: (config rows|after|rows now|will delete)"
+  rm -f "$INST"/*.backup.*; python3 "$HERE/test/make_fixture.py" >/dev/null
   echo "== selection window (cancel)"; clean; $RUN java -Dts.test.home="$HERE" -cp "$LIBDIR/*" groovy.ui.GroovyMain "$HERE/test/dialog_test.groovy" cancel 2>&1 | grep -E "^INIT"
 fi
 

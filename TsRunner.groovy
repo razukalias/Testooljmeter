@@ -29,6 +29,8 @@ import groovy.json.JsonSlurper
 import groovy.transform.Field
 import java.awt.BorderLayout
 import java.awt.Color
+import java.awt.Component
+import java.awt.Desktop
 import java.awt.Dimension
 import java.awt.FlowLayout
 import java.awt.Frame
@@ -47,11 +49,17 @@ import javax.swing.JComboBox
 import javax.swing.JDialog
 import javax.swing.JFileChooser
 import javax.swing.JLabel
+import javax.swing.JOptionPane
+import javax.swing.JTabbedPane
+import javax.swing.JTable
+import javax.swing.ListSelectionModel
 import javax.swing.JPanel
 import javax.swing.JScrollPane
 import javax.swing.JTextField
 import javax.swing.SwingUtilities
 import javax.swing.border.TitledBorder
+import javax.swing.table.DefaultTableCellRenderer
+import javax.swing.table.DefaultTableModel
 import org.apache.poi.ss.usermodel.DataFormatter
 import org.apache.poi.xssf.usermodel.XSSFWorkbook
 
@@ -441,6 +449,122 @@ Map selectionFromProps(Map last) {
     return [root: root.path, instance: instance, env: env, tcs: tcs, rows: rows]
 }
 
+// ================================================================ config sheet editing and "open" buttons
+// The config sheet as a grid of text: headers, rows (text per column) and, per row, its row number in the sheet (-1 = a new row).
+Map readConfigGrid(File xlsx) {
+    byte[] bytes = Files.readAllBytes(xlsx.toPath())
+    def wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))
+    try {
+        DataFormatter fmt = new DataFormatter()
+        def evaluator = wb.getCreationHelper().createFormulaEvaluator()
+        def sh = null
+        for (int i = 0; i < wb.numberOfSheets; i++) if (wb.getSheetName(i).equalsIgnoreCase('config')) sh = wb.getSheetAt(i)
+        if (sh == null) throw new IllegalStateException("The workbook has no 'config' sheet.")
+        int first = sh.getFirstRowNum()
+        def hdr = sh.getRow(first)
+        List<String> headers = []; List<Integer> cols = []
+        if (hdr != null) for (int c = 0; c < hdr.getLastCellNum(); c++) {
+            String t = cellText(hdr.getCell(c), fmt, evaluator).trim()
+            if (t) { headers << t; cols << c }
+        }
+        List<List<String>> rows = []; List<Integer> idx = []
+        for (int r = first + 1; r <= sh.getLastRowNum(); r++) {
+            def row = sh.getRow(r)
+            if (row == null) continue
+            List<String> vals = cols.collect { c -> cellText(row.getCell(c), fmt, evaluator) }
+            if (vals.any { !it.trim().isEmpty() }) { rows << vals; idx << r }
+        }
+        return [headers: headers, cols: cols, rows: rows, idx: idx]
+    } finally { wb.close() }
+}
+
+void setCellText(def cell, String text) {
+    String type = cell.getCellType().toString()
+    String t = text ?: ''
+    if (t.trim().isEmpty()) { cell.setBlank(); return }
+    if (type == 'NUMERIC' && t.trim() ==~ /-?\d+(\.\d+)?/) { cell.setCellValue(Double.parseDouble(t.trim())); return }
+    if (type == 'BOOLEAN' && (t.trim().equalsIgnoreCase('true') || t.trim().equalsIgnoreCase('false'))) { cell.setCellValue(t.trim().equalsIgnoreCase('true')); return }
+    cell.setCellValue(t)
+}
+
+// Writes the grid back to the config sheet: only cells that changed are touched, new rows are added at the end, rows that
+// are no longer listed are removed. A backup copy of the workbook is made first. Returns the backup file.
+File saveConfigGrid(File xlsx, Map orig, List<List<String>> rows, List<Integer> idx) {
+    byte[] bytes = Files.readAllBytes(xlsx.toPath())
+    String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern('yyyyMMdd-HHmmss'))
+    String base = xlsx.name.replaceAll('(?i)\\.xlsx$', '')
+    File backup = new File(xlsx.parentFile, "${base}.backup.${stamp}.xlsx")
+    def wb = new XSSFWorkbook(new ByteArrayInputStream(bytes))
+    File tmp = new File(xlsx.parentFile, "${base}.saving.tmp")
+    try {
+        DataFormatter fmt = new DataFormatter()
+        def evaluator = wb.getCreationHelper().createFormulaEvaluator()
+        def sh = null
+        for (int i = 0; i < wb.numberOfSheets; i++) if (wb.getSheetName(i).equalsIgnoreCase('config')) sh = wb.getSheetAt(i)
+        List<Integer> cols = orig.cols
+        // changed cells of rows that stay
+        rows.eachWithIndex { List<String> vals, int i ->
+            int r = idx[i]
+            if (r < 0) return
+            def row = sh.getRow(r) ?: sh.createRow(r)
+            cols.eachWithIndex { int c, int k ->
+                def cell = row.getCell(c)
+                String now = vals[k] ?: ''
+                String was = cellText(cell, fmt, evaluator)
+                if (now != was) { if (cell == null) cell = row.createCell(c); setCellText(cell, now) }
+            }
+        }
+        // removed rows (from the bottom up, so the numbers stay right)
+        List<Integer> kept = idx.findAll { it >= 0 }
+        List<Integer> removed = (orig.idx as List<Integer>).findAll { !kept.contains(it) }.sort().reverse()
+        removed.each { int r ->
+            def row = sh.getRow(r)
+            if (row != null) sh.removeRow(row)
+            if (r < sh.getLastRowNum()) sh.shiftRows(r + 1, sh.getLastRowNum(), -1)
+        }
+        // new rows at the end
+        rows.eachWithIndex { List<String> vals, int i ->
+            if (idx[i] >= 0) return
+            int r = sh.getLastRowNum() + 1
+            def row = sh.createRow(r)
+            def prev = r > 0 ? sh.getRow(r - 1) : null
+            cols.eachWithIndex { int c, int k ->
+                String t = vals[k] ?: ''
+                def cell = row.createCell(c)
+                if (prev?.getCell(c) != null) cell.setCellStyle(prev.getCell(c).getCellStyle())
+                if (!t.trim().isEmpty()) cell.setCellValue(t)
+            }
+        }
+        tmp.withOutputStream { wb.write(it) }
+    } finally { wb.close() }
+    Files.copy(xlsx.toPath(), backup.toPath())
+    try { Files.move(tmp.toPath(), xlsx.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING) }
+    catch (Throwable t) {
+        tmp.delete(); backup.delete()
+        throw new IllegalStateException("Cannot write ${xlsx.name} (is it open in Excel? close it and try again): ${t.message}")
+    }
+    return backup
+}
+
+File newestFile(List<File> files) {
+    return files.findAll { it != null && it.isFile() }.max { it.lastModified() }
+}
+
+// Opens a file or folder with the program Windows (or the desktop) has for it. Returns an error text, or '' when it worked.
+String openOnDesktop(File f) {
+    if (f == null || !f.exists()) return "Nothing to open yet: ${f}"
+    try {
+        if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) { Desktop.getDesktop().open(f); return '' }
+    } catch (Throwable ignore) { }
+    try {
+        if (System.getProperty('os.name', '').toLowerCase().contains('win')) {
+            new ProcessBuilder('cmd', '/c', 'start', '""', f.path).start()
+            return ''
+        }
+    } catch (Throwable t) { return "Could not open ${f}: ${t.message}" }
+    return "Could not open ${f}: no program is set for it."
+}
+
 Map chooseSelection() {
     Map last = readLast()
     if (!guiAvailable()) {
@@ -517,7 +641,117 @@ Map buildAndShowDialog(Map last) {
         tcPanel.revalidate(); tcPanel.repaint(); rowPanel.revalidate(); rowPanel.repaint()
     }
 
-    Closure reloadModel = {
+    // ---- Config tab: the config sheet of the chosen suite as an editable table
+    Closure reloadModel = null
+    DefaultTableModel cfgModel = new DefaultTableModel()
+    Map cfgOrig = [headers: [], cols: [], rows: [], idx: []]
+    List<Integer> cfgIdx = []
+    String cfgSuite = null
+    JTable cfgTable = new JTable(cfgModel)
+    cfgTable.setName('configTable')
+    cfgTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF)
+    cfgTable.setRowHeight(22)
+    cfgTable.setSelectionMode(ListSelectionModel.MULTIPLE_INTERVAL_SELECTION)
+    cfgTable.putClientProperty('terminateEditOnFocusLost', Boolean.TRUE)
+    JLabel cfgNote = new JLabel(' ')
+    JButton cfgSave = new JButton('Save to workbook'), cfgRevert = new JButton('Revert'), cfgAdd = new JButton('Add step'), cfgDelete = new JButton('Delete step')
+    cfgSave.setName('cfgSave'); cfgRevert.setName('cfgRevert'); cfgAdd.setName('cfgAdd'); cfgDelete.setName('cfgDelete')
+    Color changedBg = new Color(0xFF, 0xF3, 0xB0)
+
+    Closure cfgCellChanged = { int r, int c ->
+        int sheetRow = r < cfgIdx.size() ? cfgIdx[r] : -1
+        if (sheetRow < 0) return true
+        int o = (cfgOrig.idx as List).indexOf(sheetRow)
+        if (o < 0) return true
+        String was = (cfgOrig.rows[o][c] ?: '').toString()
+        String now = (cfgModel.getValueAt(r, c) ?: '').toString()
+        return was != now
+    }
+    Closure cfgDirty = {
+        if (cfgModel.getRowCount() != (cfgOrig.rows as List).size()) return true
+        for (int r = 0; r < cfgModel.getRowCount(); r++) for (int c = 0; c < cfgModel.getColumnCount(); c++) if (cfgCellChanged(r, c)) return true
+        return false
+    }
+    Closure cfgRefreshNote = {
+        boolean d = cfgDirty()
+        cfgNote.setText(d ? 'Unsaved changes (yellow cells)' : (cfgOrig.headers ? 'No changes' : ' '))
+        cfgNote.setForeground(d ? new Color(0x7A, 0x4B, 0x00) : Color.DARK_GRAY)
+        cfgSave.setEnabled(d); cfgRevert.setEnabled(d)
+        cfgTable.repaint()
+    }
+    cfgTable.setDefaultRenderer(Object, new DefaultTableCellRenderer() {
+        Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean foc, int r, int c) {
+            Component comp = super.getTableCellRendererComponent(t, v, sel, foc, r, c)
+            if (!sel) comp.setBackground(cfgCellChanged(r, c) ? changedBg : Color.WHITE)
+            return comp
+        }
+    })
+    cfgModel.addTableModelListener({ e -> cfgRefreshNote() } as javax.swing.event.TableModelListener)
+
+    Closure loadConfig = {
+        String inst = instCombo.getSelectedItem()?.toString()
+        File root = new File(rootField.getText().trim())
+        cfgModel.setRowCount(0); cfgModel.setColumnCount(0); cfgIdx.clear()
+        cfgOrig = [headers: [], cols: [], rows: [], idx: []]
+        cfgSuite = inst
+        if (inst) {
+            try {
+                File dir = new File(suitesDir(root) ?: new File(root, 'Suites'), inst)
+                cfgOrig = readConfigGrid(findWorkbook(dir))
+                cfgModel.setColumnIdentifiers(cfgOrig.headers as Object[])
+                cfgOrig.rows.each { cfgModel.addRow(it as Object[]) }
+                cfgIdx.addAll(cfgOrig.idx as List<Integer>)
+                cfgOrig.headers.eachWithIndex { String h, int c ->
+                    String hl = h.toLowerCase()
+                    int w = hl == 'targeturl' ? 340 : hl == 'stepconfig' ? 260 : hl == 'templetsource' ? 170 : hl == 'stepname' ? 150 : hl == 'testcase' ? 150 : hl.startsWith('header_') ? 140 : 90
+                    cfgTable.getColumnModel().getColumn(c).setPreferredWidth(w)
+                }
+            } catch (Throwable t) { showStatus(["Cannot read the config sheet: ${t.message}".toString()], [], '') }
+        }
+        cfgRefreshNote()
+    }
+
+    Closure cfgStopEdit = { if (cfgTable.isEditing()) cfgTable.getCellEditor().stopCellEditing() }
+    // returns true when the changes are saved (or there is nothing to save)
+    Closure cfgSaveNow = {
+        cfgStopEdit()
+        if (!cfgDirty()) return true
+        String inst = cfgSuite
+        File root = new File(rootField.getText().trim())
+        try {
+            File xlsx = findWorkbook(new File(suitesDir(root) ?: new File(root, 'Suites'), inst))
+            List<List<String>> rows = []
+            for (int r = 0; r < cfgModel.getRowCount(); r++) rows << (0..<cfgModel.getColumnCount()).collect { c -> (cfgModel.getValueAt(r, c) ?: '').toString() }
+            File backup = saveConfigGrid(xlsx, cfgOrig, rows, new ArrayList<Integer>(cfgIdx))
+            loadConfig()
+            reloadModel()
+            showStatus([], [], "Saved ${xlsx.name}. Backup: ${backup.name}".toString())
+            return true
+        } catch (Throwable t) { showStatus([t.message ?: t.toString()], [], ''); return false }
+    }
+    cfgSave.addActionListener({ e -> cfgSaveNow() } as ActionListener)
+    cfgRevert.addActionListener({ e -> cfgStopEdit(); loadConfig() } as ActionListener)
+    cfgAdd.addActionListener({ e ->
+        cfgStopEdit()
+        if (!cfgOrig.headers) return
+        Object[] blank = new Object[cfgOrig.headers.size()]
+        int at = cfgOrig.headers.findIndexOf { it.equalsIgnoreCase('steptype') }
+        blank.eachWithIndex { o, i -> blank[i] = '' }
+        if (at >= 0) blank[at] = 'HTTP'
+        cfgModel.addRow(blank); cfgIdx << -1
+        int lastRow = cfgModel.getRowCount() - 1
+        cfgTable.getSelectionModel().setSelectionInterval(lastRow, lastRow)
+        cfgTable.scrollRectToVisible(cfgTable.getCellRect(lastRow, 0, true))
+    } as ActionListener)
+    cfgDelete.addActionListener({ e ->
+        cfgStopEdit()
+        int[] sel = cfgTable.getSelectedRows()
+        if (!sel) return
+        if (JOptionPane.showConfirmDialog(dlg, "Delete ${sel.length} step row(s) from the config sheet? (Applied when you save.)".toString(), 'Delete step', JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return
+        sel.toList().sort().reverse().each { int r -> cfgModel.removeRow(r); cfgIdx.remove(r) }
+    } as ActionListener)
+
+    reloadModel = {
         model = null
         String inst = instCombo.getSelectedItem()?.toString()
         File root = new File(rootField.getText().trim())
@@ -530,6 +764,7 @@ Map buildAndShowDialog(Map last) {
             } catch (Throwable t) { showStatus(["Cannot read the workbook: ${t.message}".toString()], [], '') }
         }
         rebuildLists()
+        loadConfig()
     }
 
     Closure reloadRoot = {
@@ -584,13 +819,26 @@ Map buildAndShowDialog(Map last) {
         if (fc.showOpenDialog(dlg) == JFileChooser.APPROVE_OPTION) { rootField.setText(fc.getSelectedFile().path); reloadRoot() }
     } as ActionListener)
     rootField.addActionListener({ e -> reloadRoot() } as ActionListener)
-    instCombo.addActionListener({ e -> if (!busy) reloadModel() } as ActionListener)
+    instCombo.addActionListener({ e ->
+        if (busy) return
+        if (cfgSuite != null && cfgSuite != instCombo.getSelectedItem()?.toString() && cfgDirty()) {
+            int a = JOptionPane.showConfirmDialog(dlg, "The config of '${cfgSuite}' has unsaved changes. Discard them?".toString(), 'Unsaved changes', JOptionPane.YES_NO_OPTION)
+            if (a != JOptionPane.YES_OPTION) { busy = true; instCombo.setSelectedItem(cfgSuite); busy = false; return }
+        }
+        reloadModel()
+    } as ActionListener)
     tcAll.addActionListener({ e -> tcBoxes.values().each { it.setSelected(true) }; rowBoxes.values().each { m -> m.values().each { it.setEnabled(true) } } } as ActionListener)
     tcNone.addActionListener({ e -> tcBoxes.values().each { it.setSelected(false) }; rowBoxes.values().each { m -> m.values().each { it.setEnabled(false) } } } as ActionListener)
     rowAll.addActionListener({ e -> rowBoxes.values().each { m -> m.values().each { it.setSelected(true) } } } as ActionListener)
     rowNone.addActionListener({ e -> rowBoxes.values().each { m -> m.values().each { it.setSelected(false) } } } as ActionListener)
     validateBtn.addActionListener({ e -> check() } as ActionListener)
     runBtn.addActionListener({ e ->
+        cfgStopEdit()
+        if (cfgDirty()) {
+            int a = JOptionPane.showConfirmDialog(dlg, 'The config has unsaved changes. Save them to the workbook before running?', 'Unsaved changes', JOptionPane.YES_NO_CANCEL_OPTION)
+            if (a == JOptionPane.CANCEL_OPTION || a == JOptionPane.CLOSED_OPTION) return
+            if (a == JOptionPane.YES_OPTION && !cfgSaveNow()) return
+        }
         Map r = check()
         if (r.errors) return
         saveLast(r.sel)
@@ -602,7 +850,7 @@ Map buildAndShowDialog(Map last) {
     JPanel top = new JPanel(new GridLayout(3, 1, 4, 4))
     JPanel l1 = new JPanel(new FlowLayout(FlowLayout.LEFT)); l1.add(new JLabel('Folder:')); l1.add(rootField); l1.add(browse)
     JPanel l2 = new JPanel(new FlowLayout(FlowLayout.LEFT)); l2.add(new JLabel('Environment:')); l2.add(envCombo)
-    JPanel l3 = new JPanel(new FlowLayout(FlowLayout.LEFT)); l3.add(new JLabel('Instance:')); l3.add(instCombo)
+    JPanel l3 = new JPanel(new FlowLayout(FlowLayout.LEFT)); l3.add(new JLabel('Suite:')); l3.add(instCombo)
     top.add(l1); top.add(l2); top.add(l3)
 
     JPanel left = new JPanel(new BorderLayout())
@@ -613,16 +861,63 @@ Map buildAndShowDialog(Map last) {
     right.add(rightHead, BorderLayout.NORTH); right.add(new JScrollPane(rowPanel), BorderLayout.CENTER)
     JPanel middle = new JPanel(new GridLayout(1, 2, 8, 8)); middle.add(left); middle.add(right)
 
+    JPanel cfgTop = new JPanel(new FlowLayout(FlowLayout.LEFT))
+    cfgTop.add(cfgSave); cfgTop.add(cfgRevert); cfgTop.add(cfgAdd); cfgTop.add(cfgDelete); cfgTop.add(cfgNote)
+    JPanel cfgPanel = new JPanel(new BorderLayout())
+    cfgPanel.add(cfgTop, BorderLayout.NORTH)
+    cfgPanel.add(new JScrollPane(cfgTable, javax.swing.ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED, javax.swing.ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED), BorderLayout.CENTER)
+    cfgPanel.add(new JLabel('<html>Double-click a cell to edit. Yellow cells have unsaved changes. Close the workbook in Excel before saving; a backup copy is made on every save.</html>'), BorderLayout.SOUTH)
+
+    JTabbedPane tabs = new JTabbedPane()
+    tabs.setName('tabs')
+    tabs.addTab('Run', middle)
+    tabs.addTab('Config', cfgPanel)
+
+    // "Open" buttons: the files of the chosen suite
+    Closure suiteDir = {
+        File root = new File(rootField.getText().trim())
+        String inst = instCombo.getSelectedItem()?.toString()
+        return inst ? new File(suitesDir(root) ?: new File(root, 'Suites'), inst) : null
+    }
+    Closure openThing = { String what ->
+        File dir = suiteDir()
+        if (dir == null) { showStatus(['Choose a suite first.'], [], ''); return }
+        String env = envCombo.getSelectedItem()?.toString() ?: ''
+        File target = null
+        switch (what) {
+            case 'workbook': target = findWorkbook(dir); break
+            case 'history':
+                List<File> hist = []
+                ['failed', 'passed'].each { k -> File d = new File(dir, "History/${env}/${k}"); if (d.isDirectory()) hist.addAll(d.listFiles().findAll { it.name.toLowerCase().endsWith('.xlsx') }) }
+                target = newestFile(hist); break
+            case 'log': target = newestFile((new File(dir, 'Logs').listFiles() ?: [] as File[]).findAll { it.name.toLowerCase().endsWith('.log') }.toList()); break
+            case 'summary': target = newestFile((new File(dir, 'Results').listFiles() ?: [] as File[]).findAll { it.name.toLowerCase().endsWith('-summary.txt') }.toList()); break
+            case 'historyDir': target = new File(dir, "History/${env}"); if (!target.isDirectory()) target = new File(dir, 'History'); break
+            case 'suiteDir': target = dir; break
+        }
+        if (target == null) { showStatus([], ["Nothing to open yet for '${what}' (no run has produced it)." .toString()], ''); return }
+        String err = openOnDesktop(target)
+        if (err) showStatus([err], [], '') else showStatus([], [], "Opened ${target}".toString())
+    }
+    JPanel openBar = new JPanel(new FlowLayout(FlowLayout.LEFT))
+    openBar.setBorder(new TitledBorder('Open'))
+    [['Workbook (Excel)', 'workbook'], ['Latest history file', 'history'], ['Log', 'log'], ['Summary', 'summary'], ['History folder', 'historyDir'], ['Suite folder', 'suiteDir']].each { pair ->
+        JButton b = new JButton(pair[0]); b.setName('open_' + pair[1])
+        b.addActionListener({ e -> cfgStopEdit(); openThing(pair[1]) } as ActionListener)
+        openBar.add(b)
+    }
+
     JPanel bottom = new JPanel(new BorderLayout())
-    status.setPreferredSize(new Dimension(860, 90)); status.setVerticalAlignment(JLabel.TOP)
+    status.setPreferredSize(new Dimension(960, 80)); status.setVerticalAlignment(JLabel.TOP)
     JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT)); buttons.add(validateBtn); buttons.add(runBtn); buttons.add(cancelBtn)
-    bottom.add(status, BorderLayout.CENTER); bottom.add(buttons, BorderLayout.SOUTH)
+    JPanel lower = new JPanel(new BorderLayout()); lower.add(openBar, BorderLayout.NORTH); lower.add(status, BorderLayout.CENTER)
+    bottom.add(lower, BorderLayout.CENTER); bottom.add(buttons, BorderLayout.SOUTH)
 
     dlg.getContentPane().setLayout(new BorderLayout(8, 8))
     dlg.getContentPane().add(top, BorderLayout.NORTH)
-    dlg.getContentPane().add(middle, BorderLayout.CENTER)
+    dlg.getContentPane().add(tabs, BorderLayout.CENTER)
     dlg.getContentPane().add(bottom, BorderLayout.SOUTH)
-    dlg.setSize(920, 640)
+    dlg.setSize(1040, 760)
     dlg.setLocationRelativeTo(null)
     dlg.setAlwaysOnTop(true)
     reloadRoot()

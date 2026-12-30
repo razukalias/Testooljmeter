@@ -27,6 +27,8 @@ Open `TsRunner.jmx`, press Start. A window opens:
 - **Environment**: the names under `Environments` in `appsettings.json` (`u`, `t`, `pt` if there are none). One per run.
 - **Instance**: every folder in `Suites\` that has a workbook.
 - **Testcases** and **Rows**: everything in the workbook; untick what you do not want. A row is only used when its testcase is ticked.
+- **Config tab**: the `config` sheet of the chosen suite as an editable table (double-click a cell). Yellow cells are unsaved changes. **Save to workbook** writes only the changed cells, adds new steps at the end, removes deleted ones, and first makes a copy `workbook.backup.<time>.xlsx`. Close the workbook in Excel before saving. **Run** offers to save unsaved changes first.
+- **Open** buttons: the workbook (in Excel), the latest history file, log and summary, the history folder and the suite folder.
 - **Validate** checks the workbook, templates and response rows. **Run** validates first and does not start a broken run. **Cancel** stops the test.
 
 The last choice is remembered in `ts-last-selection.properties` next to the plan.
